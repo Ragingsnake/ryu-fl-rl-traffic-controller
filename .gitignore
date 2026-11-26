@@ -39,7 +39,8 @@ models/*
 # Results: Generated locally or in CI artifacts, not committed to git
 results/
 
-# Untracked critique
+# Untracked backups & critiques
+models_backup_40w/
 KIET_BRANCH_CRITIQUE_AND_COMPARISON.md
 
 # LaTeX build files
