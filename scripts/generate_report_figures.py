@@ -1,8 +1,8 @@
 import os
+
 import matplotlib.pyplot as plt
-import matplotlib.patches as patches
-from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
 import numpy as np
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 # Output dir
 out_dir = "report/figures"
@@ -125,9 +125,9 @@ ax.text(50, 68, r"Global Weight Update: $W_{\mathrm{global}}^{(r)} = W_{\mathrm{
 
 # Three Domain Clients (Bottom)
 domains_info = [
-    ("Domain A (West AS)", 18, 5, "#1565c0", "NSFNET: 18 links"),
-    ("Domain B (Central AS)", 50, 5, "#2e7d32", "NSFNET: 14 links"),
-    ("Domain C (East AS)", 82, 5, "#c62828", "NSFNET: 12 links"),
+    ("Domain A (West AS)", 18, 5, "#1565c0", "NSFNET: 24 links (incl. boundary)"),
+    ("Domain B (Central AS)", 50, 5, "#2e7d32", "NSFNET: 22 links (incl. boundary)"),
+    ("Domain C (East AS)", 82, 5, "#c62828", "NSFNET: 22 links (incl. boundary)"),
 ]
 
 for title, cx, cy, col, meta in domains_info:
@@ -150,7 +150,7 @@ for title, cx, cy, col, meta in domains_info:
                            facecolor=C_MODEL, edgecolor=C_MODEL_BORDER, linewidth=1.2)
     ax.add_patch(box_m)
     ax.text(cx, cy + 17.5, "Local TrafficLSTM", ha="center", va="center", fontsize=8.5, fontweight="bold", color="#bf360c")
-    ax.text(cx, cy + 14, r"2-Layer LSTM (h=64) + Adam MSE", ha="center", va="center", fontsize=7.5, color="#5d4037")
+    ax.text(cx, cy + 14, r"Residual LSTM (h=64) + Masked MSE", ha="center", va="center", fontsize=7.4, color="#5d4037")
 
     # Domain Predictor (Inference to RL)
     box_p = FancyBboxPatch((cx - 12, cy + 1.5), 24, 8, boxstyle="round,pad=0.3",

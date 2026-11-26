@@ -14,11 +14,19 @@ class TrafficClient(fl.client.NumPyClient):
     Flower Client for federated learning of traffic prediction.
     """
 
-    def __init__(self, domain_id: int, model: nn.Module, train_loader: DataLoader, val_loader: DataLoader):
+    def __init__(
+        self,
+        domain_id: int,
+        model: nn.Module,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        real_f_in: int | None = None,
+    ):
         self.domain_id = domain_id
         self.model = model
         self.train_loader = train_loader
         self.val_loader = val_loader
+        self.real_f_in = real_f_in
         self.criterion = nn.MSELoss()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model.to(self.device)
@@ -33,12 +41,17 @@ class TrafficClient(fl.client.NumPyClient):
         state_dict = OrderedDict({k: torch.tensor(v) for k, v in params_dict})
         self.model.load_state_dict(state_dict, strict=True)
 
+    def _masked_loss(self, outputs: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        if self.real_f_in is not None and self.real_f_in < outputs.shape[-1]:
+            return self.criterion(outputs[:, :, : self.real_f_in], targets[:, :, : self.real_f_in])
+        return self.criterion(outputs, targets)
+
     def fit(self, parameters: list[np.ndarray], config: dict[str, Any]) -> tuple[list[np.ndarray], int, dict[str, Any]]:
         """Train the local model for a few epochs."""
         self.set_parameters(parameters)
 
-        epochs = config.get("local_epochs", 5)
-        lr = config.get("lr", 1e-3)
+        epochs = config.get("local_epochs", 3)
+        lr = config.get("lr", 2e-3)
         optimizer = optim.Adam(self.model.parameters(), lr=lr)
 
         self.model.train()
@@ -48,7 +61,7 @@ class TrafficClient(fl.client.NumPyClient):
 
                 optimizer.zero_grad()
                 outputs = self.model(X_batch)
-                loss = self.criterion(outputs, Y_batch)
+                loss = self._masked_loss(outputs, Y_batch)
                 loss.backward()
                 optimizer.step()
 
@@ -64,7 +77,7 @@ class TrafficClient(fl.client.NumPyClient):
             for X_batch, Y_batch in self.val_loader:
                 X_batch, Y_batch = X_batch.to(self.device), Y_batch.to(self.device)
                 outputs = self.model(X_batch)
-                loss = self.criterion(outputs, Y_batch)
+                loss = self._masked_loss(outputs, Y_batch)
                 total_loss += loss.item() * X_batch.size(0)
 
         if len(self.val_loader.dataset) == 0:

@@ -32,18 +32,24 @@ class TrafficLSTM(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass for TrafficLSTM.
+        Forward pass for TrafficLSTM using persistence-anchored residual forecasting.
+
+        Anchoring predictions relative to the most recent observation step removes
+        cross-domain utilization scale bias (non-IID mean shifts) without altering
+        tensor dimensions or adding extra projection parameters.
+
         Args:
             x: Tensor of shape (batch_size, T, F_in)
         Returns:
             Tensor of shape (batch_size, H, F_in)
         """
-        lstm_out, _ = self.lstm(x)
+        anchor = x[:, -1:, :]
+        x_rel = x - anchor
+        lstm_out, _ = self.lstm(x_rel)
         # Take the output of the last time step
         last_out = lstm_out[:, -1, :]  # (batch_size, hidden_size)
-        out = self.fc(last_out)  # (batch_size, H * F_in)
-        out = out.view(-1, self.h, self.f_in)  # (batch_size, H, F_in)
-        return out
+        delta = self.fc(last_out).view(-1, self.h, self.f_in)  # (batch_size, H, F_in)
+        return torch.clamp(anchor + delta, 0.0, 2.0)
 
 
 def create_model(f_in: int) -> nn.Module:

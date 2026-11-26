@@ -32,6 +32,9 @@ models/*
 !models/ppo_agent.zip
 !models/ppo_agent_abilene.zip
 !models/ppo_agent_geant.zip
+!models/ppo_agent_geant_loss3.zip
+!models/ppo_agent_geant_finetuned_nsfnet.zip
+!models/ppo_agent_geant_finetuned_abilene.zip
 !models/fl_global_model.pt
 !models/fl_global_model_abilene_fedadam.pt
 !models/fl_global_model_geant_fedadam.pt

@@ -107,18 +107,18 @@ def build_strategy(
     """
 
     def fit_config(server_round: int):
-        return {"local_epochs": 5, "lr": 1e-3, "round": server_round}
+        return {"local_epochs": 3, "lr": 2e-3, "round": server_round}
 
     if strategy_type.lower() == "fedadam":
         return SaveModelFedAdamStrategy(
             model_save_path=model_save_path,
             f_in=f_in,
             initial_parameters=get_initial_parameters(f_in=f_in),
-            eta=1e-3,
-            eta_l=1e-3,
+            eta=2e-2,
+            eta_l=2e-3,
             beta_1=0.9,
             beta_2=0.99,
-            tau=1e-5,
+            tau=1e-3,
             fraction_fit=1.0,
             fraction_evaluate=1.0,
             min_fit_clients=num_clients,

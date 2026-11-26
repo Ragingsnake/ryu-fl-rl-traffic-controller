@@ -1,14 +1,13 @@
 """
 Master Benchmark Runner for all 3 topologies:
 - GÉANT (22 nodes, 72 links)
-- NSFNET (14 nodes, 42 links)
+- NSFNET (14 nodes, 44 links)
 - Abilene (12 nodes, 30 links)
 
 Evaluates:
 - OSPF
 - In-Domain RL
-- GÉANT 3.0 Zero-Shot Transfer (with calibrated SDN Safeguard)
-- GÉANT 3.0 Fine-Tuned (with calibrated SDN Safeguard)
+- GÉANT 3.0 Fine-Tuned (RAW padded neural evaluation)
 
 Scenarios: T1, T2, T3, T4, T5, T6
 Seeds: 42, 43, 44
@@ -17,9 +16,13 @@ Seeds: 42, 43, 44
 import os
 import sys
 from pathlib import Path
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
+import torch
+
+torch.set_num_threads(1)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -28,7 +31,9 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from sb3_contrib import RecurrentPPO
+
 from rl.env import NetworkRoutingEnv
+from scripts.finetune_transfer import pad_observation
 
 
 def make_indomain_policy(agent):
@@ -58,46 +63,20 @@ def make_indomain_policy(agent):
     return policy_fn
 
 
-def make_guarded_policy(agent, src_edges: int = 72, src_managed: int = 30, topology_nodes: int = 14):
-    """Calibrated SDN Admission Control Layer / Safeguard."""
+def make_padded_raw_policy(agent, src_edges: int = 72, src_managed: int = 30):
+    """Wraps a cross-topology fine-tuned RecurrentPPO agent for pure RAW padded evaluation."""
     is_rec = hasattr(agent, "policy") and hasattr(agent.policy, "lstm_actor")
     lstm_state = [None]
     ep_start = [True]
-    current_action = [None]
-    hold_count = [None]
-
-    if topology_nodes == 12:
-        thresh = 0.80  # Abilene: sparse ring, long detours; suppresses false alarms during calm load (peak 0.79)
-    elif topology_nodes == 14:
-        thresh = 0.75  # NSFNET: moderate mesh; suppresses premature multi-hop detours during nominal load (peak 0.73)
-    else:
-        thresh = 0.70  # GÉANT: dense mesh
-
-    return_thresh = thresh - 0.05
 
     def reset_fn():
         lstm_state[0] = None
         ep_start[0] = True
-        current_action[0] = None
-        hold_count[0] = None
 
     def policy_fn(obs, env):
-        n_e = env.num_edges
-        n_m = env.num_managed
-        if current_action[0] is None or len(current_action[0]) != n_m:
-            current_action[0] = np.zeros(n_m, dtype=np.int32)
-            hold_count[0] = np.zeros(n_m, dtype=np.int32)
-
-        hold_count[0] += 1
-
-        src_dim = src_edges * 2 + src_managed
-        padded = np.zeros(src_dim, dtype=np.float32)
-        padded[: min(n_e, src_edges)] = obs[: min(n_e, src_edges)]
-        padded[src_edges : src_edges + min(n_e, src_edges)] = obs[n_e : n_e + min(n_e, src_edges)]
-        padded[src_edges * 2 : src_edges * 2 + min(n_m, src_managed)] = obs[n_e * 2 : n_e * 2 + min(n_m, src_managed)]
-
+        padded = pad_observation(obs, env.num_edges, env.num_managed, src_edges=src_edges, src_managed=src_managed)
         if is_rec:
-            raw_action, lstm_state[0] = agent.predict(
+            act, lstm_state[0] = agent.predict(
                 padded,
                 state=lstm_state[0],
                 episode_start=np.array([ep_start[0]]),
@@ -105,58 +84,8 @@ def make_guarded_policy(agent, src_edges: int = 72, src_managed: int = 30, topol
             )
             ep_start[0] = False
         else:
-            raw_action, _ = agent.predict(padded, deterministic=True)
-        raw_action = raw_action[:n_m]
-
-        tm = env.tm_data[env.time_index]
-        disabled = getattr(env, "disabled_links", set())
-
-        for k in range(n_m):
-            chosen_p = int(raw_action[k])
-            u, v = env.managed_od_pairs[k]
-            paths = env.path_table.get((u, v), [])
-            if len(paths) <= chosen_p or len(paths[0]) == 0 or len(paths[chosen_p]) == 0:
-                current_action[0][k] = 0
-                continue
-
-            demand = tm[u, v]
-            p0 = paths[0]
-            p0_edges = [(p0[i], p0[i + 1]) for i in range(len(p0) - 1)]
-            p0_has_fail = any(e in disabled for e in p0_edges)
-            p0_utils = [obs[env.edge_to_idx[e]] for e in p0_edges if e in env.edge_to_idx]
-            max_p0 = max(p0_utils) if p0_utils else 0.0
-
-            curr_p = current_action[0][k]
-
-            if curr_p == 0:
-                if (max_p0 >= thresh or p0_has_fail) and (chosen_p != 0):
-                    cand = paths[chosen_p]
-                    cand_edges = [(cand[i], cand[i + 1]) for i in range(len(cand) - 1)]
-                    cand_has_fail = any(e in disabled for e in cand_edges)
-                    cand_utils = [obs[env.edge_to_idx[e]] for e in cand_edges if e in env.edge_to_idx]
-                    cand_caps = [env.topology[e[0]][e[1]]["capacity"] for e in cand_edges]
-                    proj_cand = max([u_val + (demand / c) for u_val, c in zip(cand_utils, cand_caps)]) if cand_utils else 1.0
-                    max_cand = max(cand_utils) if cand_utils else 1.0
-
-                    if not cand_has_fail and (p0_has_fail or (proj_cand < 0.95 and max_cand <= max_p0 + 0.05)):
-                        current_action[0][k] = chosen_p
-                        hold_count[0][k] = 0
-            else:
-                curr_path = paths[curr_p]
-                curr_edges = [(curr_path[i], curr_path[i + 1]) for i in range(len(curr_path) - 1)]
-                curr_has_fail = any(e in disabled for e in curr_edges)
-                p0_caps = [env.topology[e[0]][e[1]]["capacity"] for e in p0_edges]
-                projected_p0 = max([u_val + (demand / c) for u_val, c in zip(p0_utils, p0_caps)]) if p0_utils else 0.0
-
-                if curr_has_fail:
-                    current_action[0][k] = 0
-                    hold_count[0][k] = 0
-                elif hold_count[0][k] >= 15:
-                    if projected_p0 < return_thresh and not p0_has_fail:
-                        current_action[0][k] = 0
-                        hold_count[0][k] = 0
-
-        return current_action[0].copy()
+            act, _ = agent.predict(padded, deterministic=True)
+        return act[: env.num_managed]
 
     policy_fn.reset = reset_fn
     return policy_fn
@@ -295,21 +224,18 @@ def plot_trajectories(topo_name: str, scenarios: list[str], trajectories: dict, 
         "OSPF": "#7f7f7f",
         "In-Domain (Baseline)": "#1f77b4",
         "In-Domain (3.0 RL)": "#1f77b4",
-        "GEANT 3.0 Transfer": "#9467bd",
         "GEANT 3.0 Finetuned": "#2ca02c",
     }
     styles = {
         "OSPF": "--",
         "In-Domain (Baseline)": ":",
         "In-Domain (3.0 RL)": "-",
-        "GEANT 3.0 Transfer": "-.",
         "GEANT 3.0 Finetuned": "-",
     }
     widths = {
         "OSPF": 1.6,
         "In-Domain (Baseline)": 1.6,
         "In-Domain (3.0 RL)": 2.0,
-        "GEANT 3.0 Transfer": 1.8,
         "GEANT 3.0 Finetuned": 2.0,
     }
 
@@ -339,6 +265,9 @@ def plot_trajectories(topo_name: str, scenarios: list[str], trajectories: dict, 
             ax.grid(True, linestyle="--", alpha=0.5)
             if idx == 0:
                 ax.legend(loc="upper right", framealpha=0.9, fontsize=8.5)
+        plt.tight_layout()
+        plt.savefig(os.path.join(out_dir, fname), dpi=180, bbox_inches="tight")
+        plt.close(fig)
 
     # Also generate 2x3 grid figures for LaTeX report in report/figures/
     report_fig_dir = os.path.join(ROOT_DIR, "report", "figures")
@@ -356,7 +285,6 @@ def plot_trajectories(topo_name: str, scenarios: list[str], trajectories: dict, 
         "OSPF": "OSPF Shortest Path",
         "In-Domain (Baseline)": "In-Domain DRL",
         "In-Domain (3.0 RL)": "In-Domain DRL",
-        "GEANT 3.0 Transfer": "GÉANT Zero-Shot Transfer",
         "GEANT 3.0 Finetuned": "GÉANT Fine-Tuned",
     }
 
@@ -406,8 +334,8 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     geant_loss3_model_path = "models/ppo_agent_geant_loss3.zip"
-    nsfnet_finetuned_path = "models/ppo_agent_geant_loss3_finetuned_nsfnet.zip"
-    abilene_finetuned_path = "models/ppo_agent_geant_loss3_finetuned_abilene.zip"
+    nsfnet_finetuned_path = "models/ppo_agent_geant_finetuned_nsfnet.zip"
+    abilene_finetuned_path = "models/ppo_agent_geant_finetuned_abilene.zip"
 
     # =========================================================================
     # 1. GÉANT EVALUATION
@@ -438,14 +366,12 @@ def main():
     nsfnet_indomain_raw = RecurrentPPO.load("models/ppo_agent.zip")
     nsfnet_indomain_policy = make_indomain_policy(nsfnet_indomain_raw)
 
-    nsfnet_transfer_policy = make_guarded_policy(geant_raw, src_edges=72, src_managed=30, topology_nodes=14)
     nsfnet_finetuned_raw = RecurrentPPO.load(nsfnet_finetuned_path)
-    nsfnet_finetuned_policy = make_guarded_policy(nsfnet_finetuned_raw, src_edges=72, src_managed=30, topology_nodes=14)
+    nsfnet_finetuned_policy = make_padded_raw_policy(nsfnet_finetuned_raw, src_edges=72, src_managed=30)
 
     nsfnet_policies = {
         "OSPF": lambda _obs, _env: np.zeros(_env.num_managed, dtype=np.int32),
         "In-Domain (Baseline)": nsfnet_indomain_policy,
-        "GEANT 3.0 Transfer": nsfnet_transfer_policy,
         "GEANT 3.0 Finetuned": nsfnet_finetuned_policy,
     }
 
@@ -467,14 +393,12 @@ def main():
     abilene_indomain_raw = RecurrentPPO.load("models/ppo_agent_abilene.zip")
     abilene_indomain_policy = make_indomain_policy(abilene_indomain_raw)
 
-    abilene_transfer_policy = make_guarded_policy(geant_raw, src_edges=72, src_managed=30, topology_nodes=12)
     abilene_finetuned_raw = RecurrentPPO.load(abilene_finetuned_path)
-    abilene_finetuned_policy = make_guarded_policy(abilene_finetuned_raw, src_edges=72, src_managed=30, topology_nodes=12)
+    abilene_finetuned_policy = make_padded_raw_policy(abilene_finetuned_raw, src_edges=72, src_managed=30)
 
     abilene_policies = {
         "OSPF": lambda _obs, _env: np.zeros(_env.num_managed, dtype=np.int32),
         "In-Domain (Baseline)": abilene_indomain_policy,
-        "GEANT 3.0 Transfer": abilene_transfer_policy,
         "GEANT 3.0 Finetuned": abilene_finetuned_policy,
     }
 

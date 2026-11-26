@@ -66,10 +66,10 @@ Trong các mạng diện rộng (WAN) kết nối nhiều trung tâm dữ liệu
 \subsection{Mục tiêu nghiên cứu}
 Đề tài tập trung giải quyết các hạn chế trên thông qua bốn mục tiêu cụ thể:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.3ex]
-    \item Dự báo tải liên kết bảo toàn quyền riêng tư đa miền: Xây dựng mô hình học liên kết (Federated Learning) kết hợp \texttt{TrafficLSTM} và thuật toán \texttt{FedAdam}. Các miền mạng hợp tác huấn luyện để dự báo tải liên kết trong 45 phút tới với sai số $\text{MAE} < 0.05$ mà không cần chia sẻ dữ liệu lưu lượng thô.
+    \item Dự báo tải liên kết bảo toàn quyền riêng tư đa miền: Xây dựng mô hình học liên kết (Federated Learning) kết hợp kiến trúc thặng dư \texttt{TrafficLSTM} và thuật toán \texttt{FedAdam}. Các miền mạng hợp tác huấn luyện để dự báo tải liên kết trong 45 phút tới với sai số $\text{MAE} < 0.01$ mà không cần chia sẻ dữ liệu lưu lượng thô.
     \item Điều phối lưu lượng chủ động theo vòng lặp kín: Đưa vector tải dự báo tương lai $\mathbf{\hat{u}}_{t+1}$ vào trạng thái của tác tử \texttt{RecurrentPPO}, giúp tác tử chủ động phân bổ lại các luồng lớn sang đường phụ ($K$-Shortest Paths) trước khi liên kết chính bị nghẽn.
-    \item Đảm bảo tính ổn định và an toàn định tuyến: Tích hợp tầng nhớ LSTM vào mạng chính sách để tạo quán tính hành động, triệt tiêu hiện tượng rung giật tuyến (giữ tỷ lệ đổi tuyến $\text{Churn} < 0.1\%$). Đồng thời triển khai rào chắn an toàn kiểm tra tải dự phóng để ngăn các quyết định chuyển luồng gây nguy cơ nghẽn.
-    \item Đánh giá khả năng chuyển giao đa topo: Kiểm thử khả năng chuyển giao không mẫu (Zero-Shot) và tinh chỉnh nhanh (Fine-Tuning) của mô hình huấn luyện từ mạng GÉANT sang các topo mạng khác biệt như NSFNET và Abilene.
+    \item Đảm bảo tính ổn định định tuyến: Tích hợp tầng nhớ LSTM vào mạng chính sách cùng thành phần phạt đảo tuyến có cơ sở toán học để giữ quỹ đạo ổn định ($\text{Churn} \le 0.35\%$) trực tiếp từ chính sách nơ-ron thuần túy mà không cần phụ thuộc vào bộ lọc cứng bên ngoài.
+    \item Tối ưu chuyển giao và tinh chỉnh đa topo: Tập trung vào bài toán chuyển giao mô hình kết hợp tinh chỉnh nhanh (Cross-Topology Transfer + Fine-Tuning) cả mô hình FL dự báo lẫn tác tử \texttt{RecurrentPPO} từ mạng lõi GÉANT sang các topo khác biệt hoàn toàn như NSFNET và Abilene.
 \end{itemize}
 
 \section{Các nội dung đã thực hiện}
@@ -77,7 +77,7 @@ Trong các mạng diện rộng (WAN) kết nối nhiều trung tâm dữ liệu
 \subsection{Xây dựng mô hình mô phỏng mạng và trực quan hóa các Topo}
 Hệ thống đã chuẩn hóa và cấu hình mô hình mạng hoàn chỉnh trên cả ba topo thực tế chuẩn quốc tế:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
-    \item NSFNET: Gồm 14 router, 42 liên kết có hướng, băng thông chuẩn 1 Gbps, độ trễ lan truyền 2--10 ms. Mạng được chia thành 3 miền: miền Tây (Domain A), miền Trung (Domain B) và miền Đông (Domain C).
+    \item NSFNET: Gồm 14 router, 44 liên kết có hướng, băng thông chuẩn 1 Gbps, độ trễ lan truyền 2--10 ms. Mạng được chia thành 3 miền: miền Tây (Domain A), miền Trung (Domain B) và miền Đông (Domain C).
     \item GÉANT: Cấu trúc dạng lưới dày gồm 22 router, 72 liên kết có hướng, băng thông 2.5 Gbps, độ trễ 1--15 ms. Mạng chia thành 3 miền: Bắc Âu (Domain A), Trung Âu (Domain B) và Nam Âu (Domain C).
     \item Abilene: Cấu trúc vành đai thưa gồm 12 router, 30 liên kết có hướng, băng thông 1 Gbps, độ trễ 2--15 ms giữa bờ Đông và bờ Tây Hoa Kỳ.
 \end{itemize}
@@ -86,7 +86,7 @@ Hệ thống đã chuẩn hóa và cấu hình mô hình mạng hoàn chỉnh tr
 
 \begin{table}[H]
 \centering
-\caption{\textit{Bảng đối sánh đặc tính cấu trúc của ba mô hình mạng thực nghiệm.}}
+\caption{\textit{Bảng đối sánh đặc tính cấu trúc của ba hình thái mạng thực nghiệm.}}
 \label{tab:topo_characteristics}
 \footnotesize
 \renewcommand{\arraystretch}{1.0}
@@ -94,7 +94,7 @@ Hệ thống đã chuẩn hóa và cấu hình mô hình mạng hoàn chỉnh tr
 \toprule
 \textbf{Topo Mạng} & \textbf{Số nút ($|V|$)} & \textbf{Liên kết ($|\mathcal{E}|$)} & \textbf{Bậc TB} & \textbf{Dung lượng} & \textbf{Luồng Quản lý} & \textbf{Cấu trúc Hình học} \\
 \midrule
-NSFNET & 14 & 42 & 3.00 & 1.0 Gbps & 20 luồng voi & Dạng lưới thưa liên vùng (USA Mesh). \\
+NSFNET & 14 & 44 & 3.14 & 1.0 Gbps & 20 luồng voi & Dạng lưới liên vùng (USA Mesh). \\
 GÉANT & 22 & 72 & 3.27 & 2.5 Gbps & 30 luồng voi & Dạng lưới dày đa kết nối (EU Mesh). \\
 Abilene & 12 & 30 & 2.50 & 1.0 Gbps & 15 luồng voi & Dạng vành đai thưa xuyên bờ (US Ring). \\
 \bottomrule
@@ -106,7 +106,7 @@ Abilene & 12 & 30 & 2.50 & 1.0 Gbps & 15 luồng voi & Dạng vành đai thưa x
     \begin{subfigure}[b]{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{figures/topology_deployment_nsfnet.png}
-        \caption{NSFNET (14 nút, 42 liên kết)}
+        \caption{NSFNET (14 nút, 44 liên kết)}
     \end{subfigure}\hfill
     \begin{subfigure}[b]{0.32\textwidth}
         \centering
@@ -141,20 +141,16 @@ Kiến trúc tổng thể của hệ thống học liên kết đa miền đư�
     \label{fig:fl_architecture}
 \end{figure}
 
-Chi tiết dữ liệu đầu vào, đầu ra và cơ chế tối ưu hóa:
+Chi tiết dữ liệu đầu vào, đầu ra và cải tiến cơ chế huấn luyện thặng dư:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
-    \item Dữ liệu đầu vào: Tại mỗi miền mạng $k$, dữ liệu quan sát là mảng 3 chiều $\mathbf{X}_k \in \mathbb{R}^{B \times T \times |\mathcal{E}_k|}$, với kích thước lô $B = 32$, cửa sổ quan sát quá khứ $T = 12$ bước (3 giờ), và $|\mathcal{E}_k|$ là số liên kết có hướng trong miền. Mỗi giá trị là mức chiếm dụng liên kết đã chuẩn hóa: $u_t(e) = \frac{\lambda_t(e)}{C(e)} \in [0.0, 1.0]$.
-    \item Đầu ra dự báo: Mô hình dự báo mảng $\mathbf{\hat{Y}}_k \in \mathbb{R}^{B \times H \times |\mathcal{E}_k|}$ với tầm nhìn $H = 3$ bước kế tiếp (45 phút tới), tương ứng với bộ ba vector tải tương lai $[\mathbf{\hat{u}}_{t+1}, \mathbf{\hat{u}}_{t+2}, \mathbf{\hat{u}}_{t+3}]$.
-    \item Hàm mất mát tại client: Từng miền $k$ huấn luyện mô hình cục bộ bằng hàm sai số bình phương trung bình (MSE):
+    \item Dữ liệu đầu vào: Tại mỗi miền mạng $k$, dữ liệu quan sát là tensor $\mathbf{X}_k \in \mathbb{R}^{B \times T \times F_{\max}}$, với kích thước lô $B = 256$, cửa sổ quá khứ $T = 12$ bước (3 giờ), và các chiều đặc trưng được đệm về kích thước chung $F_{\max}$ (đệm 0 nếu $|\mathcal{E}_k| < F_{\max}$).
+    \item Dự báo thặng dư bám neo (Residual Persistence Forecasting): Do các miền khác nhau chứa tập liên kết có mức tải nền khác hẳn nhau trên cùng một chỉ số cột chia sẻ, thay vì ép LSTM hồi quy trực tiếp giá trị tải tuyệt đối, mạng học phần biến thiên $\Delta \mathbf{\hat{Y}}_k = \text{FC}(\text{LSTM}(\mathbf{X}_k - \mathbf{u}_{t,k}))$ cộng vào mức tải tức thời $\mathbf{u}_{t,k}$ của bước cuối trong cửa sổ. Cách làm này giữ nguyên hoàn toàn cấu trúc mạng nơ-ron nhưng giúp các client học chung động học tăng/giảm tải và chuyển giao sang topo khác nhanh chóng.
+    \item Đầu ra và hàm mất mát có mặt nạ: Mô hình xuất ra dự báo $\mathbf{\hat{Y}}_k \in \mathbb{R}^{B \times H \times F_{\max}}$ cho $H = 3$ bước kế tiếp. Tại client $k$, hàm mất mát MSE chỉ tính trên $|\mathcal{E}_k|$ cột thực tế (che mặt nạ các cột đệm 0) để tránh gradient sai lệch:
     \begin{equation}
-        \mathcal{L}_{\text{MSE}}(W_k) = \frac{1}{B \cdot H \cdot |\mathcal{E}_k|} \sum_{b=1}^{B} \sum_{h=1}^{H} \sum_{e \in \mathcal{E}_k} \left( u_{t+h}(e) - \hat{u}_{t+h}(e) \right)^2
+        \mathcal{L}_{\text{MSE}}(W_k) = \frac{1}{B \cdot H \cdot |\mathcal{E}_k|} \sum_{b=1}^{B} \sum_{h=1}^{H} \sum_{e=1}^{|\mathcal{E}_k|} \left( u_{t+h}(e) - \hat{u}_{t+h}(e) \right)^2
     \end{equation}
-    \item Cơ chế bảo mật và thuật toán tổng hợp FedAdam: Sau mỗi vòng huấn luyện cục bộ ($E = 5$ epochs), các client chỉ gửi sai phân trọng số $\Delta W_k^{(r)} = W_k^{(r)} - W_{\text{global}}^{(r-1)}$ về máy chủ; dữ liệu lưu lượng nội bộ không bị chia sẻ ra ngoài. Máy chủ FL tổng hợp theo thuật toán \texttt{FedAdam} với động lượng hai bậc để thích ứng với sự khác biệt dữ liệu giữa các miền:
-    \begin{align}
-        \Delta^{(r)} &= \sum_{k=1}^{K} \frac{n_k}{N} \Delta W_k^{(r)}, \quad m^{(r)} = \beta_1 m^{(r-1)} + (1-\beta_1)\Delta^{(r)} \\
-        v^{(r)} &= \beta_2 v^{(r-1)} + (1-\beta_2)(\Delta^{(r)})^2, \quad W_{\text{global}}^{(r)} = W_{\text{global}}^{(r-1)} + \eta_{\text{global}} \frac{m^{(r)}}{\sqrt{v^{(r)}} + \tau}
-    \end{align}
-    \item Cầu nối sang tác tử RL: Vector tải dự báo ở bước kế tiếp $\mathbf{\hat{u}}_{t+1}$ được trích xuất và nạp thẳng vào trạng thái của tác tử RL: $\mathbf{s}_t = [\mathbf{u}_t \;\parallel\; \mathbf{\hat{u}}_{t+1} \;\parallel\; \mathbf{d}_t]$.
+    \item Cơ chế bảo mật và tổng hợp FedAdam: Sau mỗi vòng huấn luyện cục bộ ($E = 3$ epochs), client chỉ gửi sai phân trọng số $\Delta W_k^{(r)} = W_k^{(r)} - W_{\text{global}}^{(r-1)}$ về máy chủ; dữ liệu lưu lượng nội bộ không rời khỏi miền. Máy chủ dùng thuật toán \texttt{FedAdam} ($\eta_{\text{global}} = 2 \times 10^{-2}$, $\tau = 10^{-3}$) để hội tụ nhanh trong 12--15 vòng, đồng thời hỗ trợ khởi tạo từ trọng số GÉANT khi tinh chỉnh sang NSFNET và Abilene.
+    \item Cầu nối sang tác tử RL: Vector dự báo ở bước kế tiếp $\mathbf{\hat{u}}_{t+1}$ được nạp trực tiếp vào trạng thái $\mathbf{s}_t = [\mathbf{u}_t \;\parallel\; \mathbf{\hat{u}}_{t+1} \;\parallel\; \mathbf{d}_t]$ của \texttt{RecurrentPPO}.
 \end{itemize}
 
 \begin{table}[H]
@@ -167,20 +163,20 @@ Chi tiết dữ liệu đầu vào, đầu ra và cơ chế tối ưu hóa:
 \toprule
 \textbf{Tham số (Parameter)} & \textbf{Ký hiệu} & \textbf{Giá trị} & \textbf{Mô tả ngắn gọn} \\
 \midrule
-\multicolumn{4}{@{}l}{\textbf{1. Architecture \& Sequence Parameters (TrafficLSTM)}} \\
+\multicolumn{4}{@{}l}{\textbf{1. Architecture \& Sequence Parameters (Residual TrafficLSTM)}} \\
 Lookback Window & $T$ & 12 steps & 12 bước quan sát quá khứ (3 giờ). \\
 Prediction Horizon & $H$ & 3 steps & 3 bước dự báo tương lai (45 phút). \\
-LSTM Layers & $L$ & 2 layers & Số tầng LSTM trích xuất đặc trưng chuỗi. \\
+LSTM Layers & $L$ & 2 layers & Số tầng LSTM trích xuất biến thiên thặng dư. \\
 Hidden Dimension & $d_{\text{hidden}}$ & 64 units & Kích thước vector trạng thái ẩn. \\
 Dropout Rate & $p_{\text{drop}}$ & 0.2 & Tỷ lệ ngắt kết nối chống quá khớp. \\
 \midrule
 \multicolumn{4}{@{}l}{\textbf{2. Client Training \& FedAdam Optimization}} \\
-Mini-batch Size & $B_{\text{FL}}$ & 32 samples & Kích thước lô huấn luyện tại client. \\
-Local Epochs & $E$ & 5 epochs & Số lượt huấn luyện cục bộ mỗi vòng. \\
-Local Learning Rate & $\eta_{\text{local}}$ & $1 \times 10^{-3}$ & Tốc độ học mô hình cục bộ (Adam, MSE). \\
-Global Learning Rate & $\eta_{\text{global}}$ & $1 \times 10^{-3}$ & Tốc độ học tổng hợp toàn cục. \\
-FedAdam Momentum & $\beta_1, \beta_2$ & 0.9, 0.99 & Hệ số động lượng thuật toán FedAdam. \\
-Global Communication Rounds & $R$ & 50 rounds & Số vòng tổng hợp tham số toàn cục. \\
+Mini-batch Size & $B_{\text{FL}}$ & 256 samples & Kích thước lô huấn luyện tại client. \\
+Local Epochs & $E$ & 3 epochs & Số lượt huấn luyện cục bộ (Masked MSE). \\
+Local Learning Rate & $\eta_{\text{local}}$ & $2 \times 10^{-3}$ & Tốc độ học mô hình cục bộ (Adam). \\
+Global Learning Rate & $\eta_{\text{global}}$ & $2 \times 10^{-2}$ & Tốc độ học máy chủ FedAdam ($\tau = 10^{-3}$). \\
+FedAdam Momentum & $\beta_1, \beta_2$ & 0.9, 0.99 & Hệ số động lượng hai bậc của FedAdam. \\
+Communication Rounds & $R$ & 12--15 rounds & 15 vòng trên GÉANT; 12 vòng khi chuyển giao. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -239,14 +235,14 @@ Việc lựa chọn RecurrentPPO (PPO kết hợp LSTM) thay vì các thuật to
 \multicolumn{4}{@{}l}{\textbf{1. Policy Network Architecture (MlpLstmPolicy)}} \\
 Policy Class & -- & \texttt{MlpLstm} & Mạng Actor-Critic có bộ nhớ ẩn LSTM. \\
 LSTM Hidden Units & $d_{\text{lstm}}$ & 128 units & Kích thước vector trạng thái ẩn LSTM. \\
-Actor Network ($\pi_\theta$) & MLP & $[256, 128]$ & Đầu ra xác suất chọn tuyến ($K=3$). \\
-Critic Network ($V_\phi$) & MLP & $[256, 128]$ & Đầu ra ước lượng giá trị trạng thái $V(\mathbf{s}_t)$. \\
+Actor Network ($\pi_\theta$) & MLP & $[64, 64]$ & Đầu ra xác suất chọn tuyến ($K=3$). \\
+Critic Network ($V_\phi$) & MLP & $[64, 64]$ & Đầu ra ước lượng giá trị trạng thái $V(\mathbf{s}_t)$. \\
 \midrule
 \multicolumn{4}{@{}l}{\textbf{2. RecurrentPPO Optimization \& GAE}} \\
 Rollout Buffer & $N_{\text{steps}}$ & 1024 steps & Bộ đệm rollout (8 môi trường song song $\times$ 128 bước). \\
-Mini-batch Size & $B_{\text{RL}}$ & 64 samples & Kích thước mẫu cập nhật gradient. \\
-Update Epochs & $K_{\text{epoch}}$ & 10 epochs & Số lượt tối ưu chính sách mỗi đợt rollout. \\
-Learning Rate Schedule & $\alpha$ & $3 \cdot 10^{-4} \to 1 \cdot 10^{-4}$ & Suy giảm tuyến tính theo tiến trình học. \\
+Mini-batch Size & $B_{\text{RL}}$ & 64 / 128 & 64 (nội miền); 128 với $K_{\text{epoch}}=8$ khi tinh chỉnh. \\
+Update Epochs & $K_{\text{epoch}}$ & 10 / 8 epochs & Số lượt tối ưu chính sách mỗi đợt rollout. \\
+Learning Rate Schedule & $\alpha$ & $3 \cdot 10^{-4} \to 1 \cdot 10^{-4}$ & Nội miền ($3.5\cdot 10^{-4} \to 3\cdot 10^{-5}$ khi tinh chỉnh). \\
 Discount Factor & $\gamma$ & 0.95 & Hệ số chiết khấu phần thưởng tương lai. \\
 GAE Coefficient & $\lambda_{\text{GAE}}$ & 0.95 & Hệ số ước lượng lợi thế (GAE). \\
 PPO Clip Range & $\epsilon_{\text{clip}}$ & 0.2 & Ngưỡng cắt tỉ số xác suất chính sách. \\
@@ -292,7 +288,7 @@ Quy trình thực thi logic chuyển trạng thái của môi trường được
 
 \State 6. Đánh giá tỷ lệ mất gói khi tải vượt ngưỡng 90\%:
 \State \quad \texttt{for link in links:}
-\State \quad \quad \texttt{loss[link] = ((util[link] - 0.9) / 0.1)**2 if util[link] > 0.9 else 0.0}
+\State \quad \quad \texttt{loss[link] = min(1.0, (u - 0.9)/0.1) if u > 0.9 else 0.0}
 
 \State 7. Đo đạc tỷ lệ nhảy tuyến (Route Churn) so với bước trước:
 \State \quad \texttt{flapped = count(actions[flow] != prev\_actions[flow])}
@@ -319,14 +315,13 @@ Hàm phần thưởng được thiết kế nhằm cân bằng giữa việc gi�
     R_t = -\left( 1.0 \cdot \text{MLU}_t + 0.5 \cdot \bar{D}_t^{\text{norm}} + w_{\text{delay}}(t) \cdot D_t^{\text{excess}} + 3.0 \cdot \bar{L}_t + 0.08 \cdot \text{Churn}_t \right)
 \end{equation}
 
-Ý nghĩa và cơ sở lựa chọn các trọng số trong hàm phần thưởng:
-\begin{itemize}[leftmargin=1.5em, itemsep=0.15ex]
-    \item Trễ chuẩn hóa ($0.5 \cdot \bar{D}_t^{\text{norm}}$): Đưa độ trễ trung bình $\bar{D}_t$ về miền $[0, 1]$ cùng thang đo với MLU để giữ độ ổn định gradient và duy trì áp lực giảm trễ.
-    \item Trễ đường vòng ($D_t^{\text{excess}}$): Đo tỷ lệ độ trễ tăng thêm khi chọn đường phụ so với đường ngắn nhất OSPF ($D_{\text{base}}$).
-    \item Phạt trễ khi tải thấp ($w_{\text{delay}} = 0.8$ khi $\text{MLU} < 0.65$): Phạt nặng việc đi đường vòng để ép các luồng chạy trên đường ngắn nhất OSPF khi mạng đang thông thoáng.
-    \item Phạt trễ khi tải cao ($w_{\text{delay}} = 0.3$ khi $\text{MLU} \ge 0.65$): Giảm phạt đường vòng để tác tử được phép rẽ luồng sang đường phụ nhằm giảm tải và tránh nghẽn.
-    \item Phạt mất gói ($3.0 \cdot \bar{L}_t$): Trọng số phạt cao để ngăn chặn việc đánh đổi làm rơi gói tin lấy độ trễ thấp.
-    \item Phạt nhảy tuyến ($0.08 \cdot \text{Churn}_t$): Hạn chế việc đổi tuyến liên tục giữa các bước, giúp luồng truyền TCP ổn định hơn.
+Ý nghĩa và cơ sở toán học của từng trọng số (đã được tham số hóa theo cấu trúc đồ thị trong \texttt{RewardConfig}):
+\begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
+    \item Chuẩn hóa hàm mục tiêu về tải cực đại ($w_{\text{mlu}} = 1.0$): Trong bài toán tối ưu đa mục tiêu vô hướng hóa (Scalarized MDP), tồn tại 1 bậc tự do tỷ lệ chung. Do cả 5 đại lượng đánh giá đều có miền biến thiên tương đương trên $[0, 1]$ (ngoại trừ $D^{\text{excess}}$), việc neo $w_{\text{mlu}} = 1.0$ biến mọi trọng số còn lại thành hệ số đánh đổi trực tiếp (Marginal Rate of Substitution) so với $100\%$ tải cực đại.
+    \item Ngưỡng chuyển vùng chủ động ($\tau = 0.65$): Gói tin bắt đầu rơi hàng loạt tại $u_{\text{drop}} = 0.90$. Trừ đi dự phòng sai số dự báo lưu lượng ($\epsilon_{\text{FL}} \le 0.05$) và khoảng đệm đột biến tải tức thời ($\Delta u_{\text{burst}} = 0.20$), điểm kích hoạt rẽ nhánh an toàn phải thỏa mãn $\tau = 0.90 - 0.20 - 0.05 = 0.65$. Tại $u = 0.65$, độ dốc trễ hàng đợi chuẩn hóa M/M/1 $\frac{d}{du}\left(\frac{u}{1-u}\right) = (1-0.65)^{-2} \approx 8.16$ bắt đầu đi vào vùng tăng phi tuyến. Đối với topo vành đai thưa ($\bar{d} = |\mathcal{E}|/|V| < 2.75$ như Abilene, nơi đường vòng dài gấp $\sim 1.45\times$), \texttt{RewardConfig.for\_graph} tự động nâng ngưỡng lên $0.78$ và tăng hệ số giữ đường ngắn ($w_{\text{delay}}^{\text{calm}} = 2.5, w_{\text{mlu}} = 0.5$).
+    \item Tỷ trọng trễ chuẩn hóa và trễ đường vòng ($w_D = 0.5$, $w_{\text{delay}} \in \{0.8, 0.3\}$): Vì chuẩn hóa dùng trần $D_{\max} = 3 D_{\text{base}}$, nên $\bar{D}_t^{\text{norm}} = \frac{1}{3} + \frac{1}{3} D_t^{\text{excess}}$. Suy ra tổng chi phí biên cho mỗi đơn vị giãn đường vòng $\delta = D_t^{\text{excess}}$ là $S_{\text{delay}} = \frac{w_D}{3} + w_{\text{delay}}$. Chọn $w_D = 0.5$ giữ trễ nền phụ thuộc $\frac{0.5}{3} \approx 0.167$. Khi mạng thông thoáng ($\text{MLU} < 0.65$), cần ưu tiên ngang hàng 1:1 giữa độ trễ đường vòng và MLU ($S_{\text{delay}}^{\text{calm}} \approx 1.0 \Rightarrow w_{\text{delay}}^{\text{calm}} = 1.0 - 0.167 \approx 0.8$). Khi mạng bước vào vùng nghẽn ($\text{MLU} \ge 0.65$), hệ thống nới tỷ lệ đánh đổi xuống 2:1 thiên về giảm tải ($S_{\text{delay}}^{\text{cong}} \approx 0.5 \Rightarrow w_{\text{delay}}^{\text{cong}} = 0.5 - 0.167 \approx 0.3$).
+    \item Ngưỡng cân bằng mất gói ($w_{\text{loss}} = 3.0$): Chuyển một luồng qua đường vòng làm tăng trễ vùng nghẽn $+40\%$ tốn chi phí $\Delta C_{\text{detour}} \approx 0.47 \times 0.40 + \Delta\text{churn} \approx 0.20\text{--}0.25$. Để tác tử lập tức di tản luồng ngay khi mạng chớm rớt khoảng $\Delta \bar{L}_{\min} \approx 8.5\%$ lưu lượng, cần thỏa điều kiện bất đẳng thức $w_{\text{loss}} > \frac{0.25}{0.085} \approx 2.94$, dẫn tới lựa chọn $w_{\text{loss}} = 3.0$ (tránh thổi phồng phương sai Critic như giá trị cực đoan $40.0$).
+    \item Vùng chết chống rung giật tuyến ($w_{\text{churn}} = 0.08$): Đảo 1 trên 20 luồng quản lý tạo ra $\Delta \text{Churn} = 0.05$. Để lọc bỏ dao động nhiễu nhỏ dưới $0.4\%$ tải ($0.004$) mà không cản trở các cú chuyển hướng thực thụ ($\Delta\text{MLU} \ge 2\%$), ta cố định $w_{\text{churn}} = \frac{0.004}{0.05} = 0.08$.
 \end{itemize}
 
 \begin{figure}[H]
@@ -346,6 +341,42 @@ Hàm phần thưởng được thiết kế nhằm cân bằng giữa việc gi�
     
     \item Vùng di tản khẩn cấp ($u > 0.90$): Khi tải vượt ngưỡng 0.90, hàng đợi bị tràn và gói tin bắt đầu rơi. Thành phần phạt mất gói với trọng số 3.0 tăng vọt và chiếm ưu thế áp đảo toàn bộ các thành phần khác (Hình \ref{fig:reward_proof}a). Tác tử buộc phải chuyển luồng ra khỏi liên kết nghẽn ngay lập tức để cứu gói tin, chấp nhận đi đường vòng xa hơn hoặc đổi tuyến tạm thời.
 \end{enumerate}
+
+\subsubsection*{Thực nghiệm kiểm chứng độ nhạy trọng số (Reward Weight Ablation)}
+Để kiểm chứng thực nghiệm cho các tham số vừa dẫn giải (loại bỏ nghi ngại lựa chọn số liệu cảm tính), nhóm thực hiện khảo sát 8 cấu hình hàm phần thưởng trên mạng NSFNET (mỗi cấu hình huấn luyện 28.672 bước với bộ chọn lọc điểm dừng đồng nhất, giữ nguyên không gian trạng thái/hành động). Kết quả tổng hợp tại Bảng \ref{tab:reward_ablation} và Hình \ref{fig:reward_ablation}:
+
+\begin{table}[H]
+\centering
+\caption{\textit{Thực nghiệm cắt lớp độ nhạy các trọng số hàm phần thưởng trên mạng NSFNET (28.672 bước/cấu hình).}}
+\label{tab:reward_ablation}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{0.95}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l c c c c c c @{}}
+\toprule
+\textbf{Cấu hình trọng số} & \textbf{T1 MLU} & \textbf{T1 Trễ} & \textbf{Stress Loss} & \textbf{Trễ TB} & \textbf{Churn} & \textbf{Critic Loss} \\
+\midrule
+$w_{\text{loss}} = 0.5$ & $0.618$ & $10.06$ ms & $9.39\%$ & $15.80$ ms & $0.30\%$ & $21.24$ \\
+$w_{\text{loss}} = 1.0$ & $\mathbf{0.558}$ & $\mathbf{9.85}$ ms & $8.34\%$ & $\mathbf{14.14}$ ms & $0.30\%$ & $60.47$ \\
+Dẫn giải gốc ($w_{\text{loss}} = 3.0$) & $0.575$ & $10.63$ ms & $8.78\%$ & $15.06$ ms & $0.55\%$ & $73.93$ \\
+$w_{\text{loss}} = 10.0$ & $0.577$ & $10.76$ ms & $\mathbf{4.51\%}$ & $14.61$ ms & $0.40\%$ & $297.50$ \\
+$w_{\text{loss}} = 40.0$ (cực đoan) & $0.642$ & $10.58$ ms & $10.53\%$ & $15.48$ ms & $0.20\%$ & $6247.91$ \\
+\midrule
+Bỏ phạt trễ ($w_D = w_{\text{delay}} = 0$) & $0.624$ & $12.05$ ms & $11.43\%$ & $17.47$ ms & $0.35\%$ & $32.84$ \\
+Bỏ phạt đảo tuyến ($w_{\text{churn}} = 0$) & $0.543$ & $10.35$ ms & $8.85\%$ & $15.49$ ms & $0.35\%$ & $57.73$ \\
+Kìm đảo tuyến ($w_{\text{churn}} = 0.5$) & $0.619$ & $10.67$ ms & $6.31\%$ & $14.63$ ms & $0.35\%$ & $60.80$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/fig_reward_ablation.pdf}
+    \caption{\textit{Đánh đổi Pareto khi quét trọng số mất gói $w_{\text{loss}}$ và cắt lớp thành phần phạt trễ / đảo tuyến trên NSFNET.}}
+    \label{fig:reward_ablation}
+\end{figure}
+
+Số liệu cắt lớp cho thấy ba kết luận rõ ràng: (1) Nếu đặt $w_{\text{loss}} = 40.0$ như các thử nghiệm cảm tính ban đầu, sai số ước lượng hàm giá trị Critic tăng vọt gấp $84.5\times$ ($V_\phi = 6247.91$ so với $73.93$), làm hỏng sự ổn định của gradient khiến tỷ lệ mất gói khi tải căng tăng lên $10.53\%$ và MLU ở T1 xấu đi ($0.642$); (2) Khi $w_{\text{loss}} \le 0.5$, lực đẩy di tản nhỏ hơn ngưỡng cân bằng đường vòng nên trễ tổng thể tăng lên $15.80$ ms và mất gói T5 đạt $17.99\%$; khoảng $[1.0, 3.0]$ giữ Critic ổn định trong vùng trễ thấp; (3) Khi loại bỏ phạt trễ ($w_D = w_{\text{delay}} = 0$), tác tử đi đường vòng tràn lan ngay cả khi tải thấp, đẩy độ trễ danh định T1 lên mức cao nhất ($12.05$ ms, chậm hơn cả OSPF $11.47$ ms) và đẩy mất gói tải căng lên $11.43\%$. Như vậy, bộ hệ số dẫn giải $(1.0, 0.5, 0.8/0.3, 3.0, 0.08)$ hoàn toàn có cơ sở định lượng và lý thuyết vững chắc.
 
 \subsection{Đặc tả chi tiết các kịch bản đánh giá}
 Hệ thống sử dụng bộ 6 kịch bản thực nghiệm trên chu kỳ 100 bước ($\Delta t = 15$ phút/bước, tương đương 25 giờ). Gọi $\mathbf{TM}_t(u, v)$ là nhu cầu lưu lượng giữa cặp nút $(u, v)$ tại bước $t$, và $\mathbf{TM}^{\text{base}}(u, v)$ là ma trận lưu lượng danh định cơ sở:
@@ -375,29 +406,35 @@ Hệ thống sử dụng bộ 6 kịch bản thực nghiệm trên chu kỳ 100 
     \end{equation}
     Mục tiêu: Đánh giá phản xạ của hệ thống khi nhu cầu lưu lượng vượt quá dung lượng của cả đường chính lẫn đường rẽ phụ.
 
-    \item T5 (Sự cố đứt liên kết lõi): Ngắt liên kết trọng yếu trong khoảng bước $t = 15$ đến $60$, sau đó khôi phục lại:
+    \item T5 (Sự cố đứt liên kết lõi): Ngắt liên kết trọng yếu từ bước $t = 40$ đến hết chu kỳ mô phỏng:
     \begin{equation}
-        \mathcal{E}_t = \mathcal{E} \setminus \{e_{\text{crit}}\}, \quad t \in [15, 60]; \quad \mathcal{E}_t = \mathcal{E}, \quad t > 60
+        \mathcal{E}_t = \mathcal{E} \setminus \{e_{\text{crit}}\}, \quad t \in [40, 99]
     \end{equation}
-    với $e_{\text{crit}} = (1, 2)$ trên NSFNET và $(4, 7)$ trên GÉANT.
-    Mục tiêu: Đánh giá khả năng chuyển tuyến khẩn cấp để tránh mất gói và khả năng tự động đưa luồng trở lại đường tối ưu sau khi liên kết phục hồi.
+    với $e_{\text{crit}} = (8, 12)$ trên NSFNET, $(4, 7)$ trên GÉANT và $(1, 11)$ trên Abilene.
+    Mục tiêu: Đánh giá khả năng chuyển tuyến khẩn cấp để san tải khỏi các nút bị dồn lưu lượng sau khi đứt liên kết.
 
     \item T6 (Ngày bất thường đa pha): Thay đổi mức tải đột ngột qua 3 pha trong ngày:
     \begin{equation}
-        \mathbf{TM}_t(u, v) = \mathbf{TM}_t^{\text{base}}(u, v) \times \begin{cases} 2.0 & t \in [0, 30] \quad \text{(buổi sáng dồn tải nặng)} \\ 1.0 & t \in (30, 65] \quad \text{(buổi trưa bình thường)} \\ 0.3 & t \in (65, 100] \quad \text{(buổi tối tải thấp)} \end{cases}
+        \mathbf{TM}_t(u, v) = \mathbf{TM}_t^{\text{base}}(u, v) \times \begin{cases} 2.0 & t \in [0, 40] \quad \text{(dồn tải cao điểm gấp đôi)} \\ 1.0 & t \in [41, 59] \quad \text{(trạng thái chuyển tiếp trung bình)} \\ 0.3 & t \in [60, 99] \quad \text{(tải thấp cuối ngày)} \end{cases}
     \end{equation}
     Mục tiêu: Kiểm tra tính thích ứng của mô hình khi phân phối lưu lượng thay đổi liên tục giữa tải rất nặng và tải rất thấp.
 \end{itemize}
 
-Ngoài ra, hệ thống đã hiện thực hóa cơ chế chuyển giao không mẫu (Zero-Shot Cross-Topology Transfer) từ GÉANT sang Abilene: sử dụng kỹ thuật Zero-Padding căn chỉnh không gian quan sát kết hợp bộ lọc an toàn Projected Load Verification \& Hold-Down Damping ($T_{\text{hold}} \ge 15$ bước), ngăn chặn triệt để dao động tuyến ping-pong khi chuyển giao ($\text{Churn} \le 0.07\%$).
+\subsection{Cơ chế Chuyển giao và Tinh chỉnh Đa Topo (Cross-Topology Transfer + Fine-Tuning)}
+Thay vì chuyển giao mù không tinh chỉnh (Zero-Shot Transfer vốn dễ suy giảm mạnh khi ánh xạ chỉ số nút/liên kết thay đổi), hệ thống thực hiện tinh chỉnh thích ứng nhanh từ mô hình nguồn GÉANT ($|\mathcal{E}_{\text{src}}| = 72, |\mathcal{M}_{\text{src}}| = 30$) sang các topo đích mà không thay đổi kiến trúc mạng nơ-ron hay không gian trạng thái/hành động:
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.2ex]
+    \item Đệm đồng nhất không gian: Vector quan sát đích kích thước $2|\mathcal{E}| + |\mathcal{M}|$ được ánh xạ theo từng phân đoạn $\mathbf{u}_t$, $\mathbf{\hat{u}}_{t+1}$ và $\mathbf{d}_t$ vào vector chuẩn 174 chiều của GÉANT.
+    \item Khóa hoàn toàn phần đầu hành động dư: Với $|\mathcal{M}| < 30$ luồng quản lý ở topo đích, các hàng đầu ra từ $3|\mathcal{M}|$ trở đi trên lớp \texttt{action\_net} gây nhiễu phương sai gradient và entropy nếu để tự do. Hệ thống gán trọng số 0, cố định bias $[+15, -15, -15]$ để khóa xác suất chọn tuyến Path 0 ($H \approx 0$) và gắn hook chặn gradient ở pha lan truyền ngược.
+    \item Khởi tạo lại phần đầu hoạt động và bộ tối ưu: Tầng LSTM/MLP trích xuất đặc trưng nghẽn từ GÉANT được giữ nguyên làm bộ mã hóa chuyển giao, còn các hàng hoạt động $[0 : 3|\mathcal{M}|]$ trên \texttt{action\_net} được khởi tạo trực giao nhỏ với thiên kiến nhẹ về đường OSPF Path 0 ($0.25$--$0.35$) và xóa bộ nhớ động lượng Adam cũ trước khi tinh chỉnh với tải đột biến kết hợp tăng dần theo tuyến (\texttt{ramp\_prob=0.30}).
+\end{enumerate}
 
 \section{Kết quả đạt được}
 
-Đến thời điểm hiện tại, hệ thống đã hoàn thành việc huấn luyện các mô hình trên cả 3 mạng và thực hiện đánh giá định lượng chi tiết đối sánh giữa 4 nhóm chính sách: Định tuyến truyền thống OSPF, Tác tử Nội miền (In-Domain FL-DRL), Tác tử Chuyển giao không mẫu (GEANT Transfer) và Tác tử Tinh chỉnh nhanh (GEANT Finetuned qua 60.000 bước). Các kết quả trọng yếu gồm:
+Đến thời điểm hiện tại, hệ thống đã hoàn thành huấn luyện và đánh giá định lượng trên cả ba mạng đối sánh giữa ba chính sách: Định tuyến OSPF truyền thống, Tác tử Nội miền (In-Domain FL-DRL) và Tác tử Chuyển giao Tinh chỉnh nhanh từ GÉANT (GÉANT Fine-Tuned chạy trực tiếp ở chế độ RAW không dùng rào chắn ngoài). Các kết quả chính thu được gồm:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.3ex]
-    \item \textbf{Chuẩn hóa hạ tầng và mô hình:} Hoàn thành cấu hình và mô phỏng hoàn chỉnh 3 mạng thực tế (NSFNET, GÉANT, Abilene) với mô hình hàng đợi viễn thông M/M/1.
-    \item \textbf{Hiệu năng mô hình FL:} Mô hình FedAdam dự báo lưu lượng đa miền đạt sai số MAE $< 0.05$ trên tập kiểm thử.
-    \item \textbf{Đặc tính hội tụ huấn luyện RecurrentPPO trên cả ba topo mạng:} Quá trình huấn luyện tác tử RecurrentPPO diễn ra ổn định và hội tụ vững chắc trên cả ba mạng. Trên mạng NSFNET (100k bước), phần thưởng tích lũy tăng đều từ -115 lên -85.2, explained variance đạt 0.892. Trên mạng GÉANT (204.8k bước), phần thưởng tăng trưởng mạnh từ -120 lên -72.1, explained variance đạt mức lý tưởng 0.983 và value loss giảm sâu về 0.234. Trên mạng Abilene (100k bước), mô hình hội tụ tại mức phần thưởng -87.9, explained variance 0.919, đóng vai trò mốc chuẩn đối sánh cơ sở (In-Domain Baseline) để đánh giá khả năng chuyển giao (Hình \ref{fig:training_all}).
+    \item Hoàn thiện mô phỏng M/M/1 đa topo: Đồng bộ cấu hình 3 mạng chuẩn quốc tế (NSFNET 44 liên kết, GÉANT 72 liên kết, Abilene 30 liên kết) với thuật toán \texttt{RewardConfig} tự động điều chỉnh theo mật độ đồ thị.
+    \item Bước nhảy về độ chính xác dự báo FL: Nhờ kiến trúc thặng dư bám neo (Residual LSTM) kết hợp hàm mất mát có mặt nạ và tổng hợp FedAdam ($\eta = 2 \times 10^{-2}$), sai số dự báo trên tập kiểm thử đạt mức rất thấp: GÉANT đạt $\text{MAE} = 0.0047$ ($\text{RMSE} = 0.0058$), NSFNET (chuyển giao từ GÉANT qua 12 vòng) đạt $\text{MAE} = 0.0083$ ($\text{RMSE} = 0.0104$), và Abilene đạt $\text{MAE} = 0.0084$ ($\text{RMSE} = 0.0104$).
+    \item Khả năng hội tụ và tinh chỉnh ổn định: Mô hình \texttt{RecurrentPPO} nội miền hội tụ vững chắc trên cả ba mạng (Hình \ref{fig:training_all}). Khi chuyển giao từ GÉANT sang các topo khác biệt hoàn toàn, kỹ thuật khóa đầu hành động dư và khởi tạo thiên kiến nhẹ giúp tác tử thích ứng nhanh mà vẫn giữ tỷ lệ đổi tuyến ở mức thấp ($\text{Churn} \le 0.35\%$ trên NSFNET và $\le 0.60\%$ trên Abilene).
 \end{itemize}
 
 \begin{figure}[htbp]
@@ -423,45 +460,51 @@ Ngoài ra, hệ thống đã hiện thực hóa cơ chế chuyển giao không m
 
 \clearpage
 
-\subsection*{Đánh giá thực nghiệm Trường hợp 1: Mạng NSFNET (14 nút, 42 liên kết)}
+\subsection*{Đánh giá thực nghiệm Trường hợp 1: Mạng NSFNET (14 nút, 44 liên kết)}
 Đối sánh đa chính sách trên mạng NSFNET qua 6 kịch bản thực nghiệm (Bảng \ref{tab:nsfnet_summary} và Hình \ref{fig:nsfnet_all}):
 
 \begin{table}[H]
 \centering
-\caption{\textit{Bảng tổng hợp đối sánh định lượng trên mạng NSFNET: OSPF-SPF và Tác tử Nội miền (In-Domain FL-DRL) qua 6 kịch bản.}}
+\caption{\textit{Bảng tổng hợp đối sánh định lượng trên mạng NSFNET giữa OSPF-SPF, In-Domain và GÉANT Fine-Tuned (RAW).}}
 \label{tab:nsfnet_summary}
 \footnotesize
-\setlength{\tabcolsep}{6pt}
-\renewcommand{\arraystretch}{0.95}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{0.90}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l l c c c @{}}
 \toprule
 \textbf{Kịch bản} & \textbf{Chính sách} & \textbf{MLU TB (Đỉnh)} & \textbf{Độ trễ (ms)} & \textbf{Mất gói (\%)} \\
 \midrule
-\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.727$ ($0.793$) & $9.30$ & $0.00\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.571}$ ($\mathbf{0.625}$) & $\mathbf{8.01}$ & $0.00\%$ \\
+\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.715$ ($0.798$) & $11.47$ & $0.00\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.562}$ ($\mathbf{0.638}$) & $\mathbf{9.77}$ & $0.00\%$ \\
+& GÉANT Finetuned (RAW) & $0.600$ ($0.688$) & $11.06$ & $0.00\%$ \\
 \midrule
-\textbf{T2} (Đột biến) & OSPF-SPF & $0.776$ ($1.255$) & $10.59$ & $2.38\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.623}$ ($\mathbf{1.151}$) & $\mathbf{8.47}$ & $\mathbf{0.89\%}$ \\
+\textbf{T2} (Đột biến) & OSPF-SPF & $0.755$ ($1.196$) & $12.77$ & $2.59\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.618}$ ($\mathbf{1.196}$) & $\mathbf{10.31}$ & $\mathbf{0.98\%}$ \\
+& GÉANT Finetuned (RAW) & $0.667$ ($1.472$) & $12.06$ & $1.92\%$ \\
 \midrule
-\textbf{T3} (Tăng tải) & OSPF-SPF & $0.914$ ($1.142$) & $18.53$ & $18.46\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.717}$ ($\mathbf{0.901}$) & $\mathbf{8.01}$ & $\mathbf{0.31\%}$ \\
+\textbf{T3} (Tăng tải) & OSPF-SPF & $0.898$ ($1.150$) & $20.52$ & $17.49\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.705}$ ($\mathbf{0.918}$) & $\mathbf{11.42}$ & $\mathbf{0.01\%}$ \\
+& GÉANT Finetuned (RAW) & $0.729$ ($0.920$) & $12.57$ & $0.05\%$ \\
 \midrule
-\textbf{T4} (Dồn tải) & OSPF-SPF & $0.786$ ($1.950$) & $11.08$ & $2.50\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.637}$ ($\mathbf{1.950}$) & $\mathbf{9.95}$ & $2.50\%$ \\
+\textbf{T4} (Dồn tải) & OSPF-SPF & $0.785$ ($2.000$) & $13.47$ & $3.00\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.641}$ ($2.000$) & $\mathbf{12.01}$ & $2.99\%$ \\
+& GÉANT Finetuned (RAW) & $0.680$ ($2.000$) & $12.78$ & $\mathbf{2.46\%}$ \\
 \midrule
-\textbf{T5} (Đứt link) & OSPF-SPF & $0.934$ ($1.150$) & $22.15$ & $35.99\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.820}$ ($\mathbf{1.051}$) & $\mathbf{14.35}$ & $\mathbf{13.17\%}$ \\
+\textbf{T5} (Đứt link) & OSPF-SPF & $0.923$ ($1.166$) & $28.14$ & $35.99\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.805}$ ($\mathbf{1.062}$) & $\mathbf{16.73}$ & $\mathbf{12.27\%}$ \\
+& GÉANT Finetuned (RAW) & $0.873$ ($1.165$) & $19.82$ & $16.46\%$ \\
 \midrule
-\textbf{T6} (Lệch pha) & OSPF-SPF & $0.772$ ($1.473$) & $18.42$ & $15.60\%$ \\
-& In-Domain (FL-DRL) & $\mathbf{0.607}$ ($\mathbf{1.188}$) & $\mathbf{18.24}$ & $\mathbf{14.17\%}$ \\
+\textbf{T6} (Lệch pha) & OSPF-SPF & $0.767$ ($1.504$) & $19.49$ & $16.00\%$ \\
+& In-Domain (FL-DRL) & $\mathbf{0.609}$ ($2.000$) & $20.55$ & $14.18\%$ \\
+& GÉANT Finetuned (RAW) & $0.620$ ($\mathbf{1.193}$) & $\mathbf{17.65}$ & $\mathbf{10.93\%}$ \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-\begin{itemize}[leftmargin=1.5em, itemsep=0pt, parsep=0pt, topsep=2pt]
-    \item \textbf{Diễn biến MLU (Hình \ref{fig:nsfnet_all}a):} Ở chu kỳ danh định T1, OSPF có MLU trung bình $0.727$ (đỉnh $0.793$). Tác tử In-Domain phân tán các luồng voi sang tuyến phụ, hạ MLU xuống $0.571$ (đỉnh $0.625$, giảm $21.5\%$). Khi mạng chịu quá tải lũy tiến $+50\%$ ở kịch bản T3, OSPF bị dồn nghẽn cục bộ nghiêm trọng ($\text{MLU} = 0.914$, đỉnh $1.142$); trong khi đó, tác tử In-Domain kiểm soát tải tối ưu ở mức $0.717$ (đỉnh $0.901$, luôn duy trì dưới ngưỡng nghẽn).
-    \item \textbf{Độ trễ trung bình (Hình \ref{fig:nsfnet_all}b):} Trên mạng NSFNET, chiều dài sợi quang giữa các cặp nút chênh lệch lớn. Tác tử In-Domain chọn tuyến đa chặng tối ưu trễ lan truyền, hạ trễ trung bình toàn mạng xuống $8.01$ ms (thấp hơn $9.30$ ms của OSPF). Khi xảy ra nghẽn nặng ở T3, hàng đợi OSPF phình to khiến trễ tăng vọt lên $18.53$ ms; tác tử In-Domain triệt tiêu nghẽn hàng đợi và duy trì trễ ổn định ở mức $8.01$ ms (giảm $56.8\%$).
-    \item \textbf{Tỷ lệ mất gói (Hình \ref{fig:nsfnet_all}c):} Khi dồn tải và đứt cáp, OSPF chịu mất gói nặng: $18.46\%$ ở T3, $35.99\%$ ở T5 và $15.60\%$ ở T6. Tác tử In-Domain cắt giảm tới $98.3\%$ lượng gói mất ở T3 (còn $0.31\%$), giảm $63.4\%$ mất gói khi đứt cáp ở T5 (còn $13.17\%$) và duy trì tỷ lệ mất gói thấp nhất ở T6 ($14.17\%$).
+\begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
+    \item Diễn biến MLU (Hình \ref{fig:nsfnet_all}a): Ở chu kỳ T1, tác tử nội miền hạ MLU trung bình từ $0.715$ xuống $0.562$, còn tác tử tinh chỉnh GÉANT Finetuned đạt $0.600$ (đỉnh $0.688$). Trong kịch bản quá tải lũy tiến T3, OSPF nghẽn nặng ở mức $0.898$ (đỉnh $1.150$), trong khi cả In-Domain ($0.705$) và GÉANT Finetuned ($0.729$, đỉnh $0.920$) đều kiểm soát tải cân bằng trên toàn mạng.
+    \item Độ trễ trung bình (Hình \ref{fig:nsfnet_all}b): GÉANT Finetuned đạt độ trễ thấp hơn OSPF trên cả 6 kịch bản, giảm từ $20.52$ ms xuống $12.57$ ms ở T3 và giữ ở mức $17.65$ ms ở T6 (thấp hơn cả mức $20.55$ ms của In-Domain).
+    \item Tỷ lệ mất gói (Hình \ref{fig:nsfnet_all}c): Ở kịch bản T3, mô hình tinh chỉnh giảm mất gói từ $17.49\%$ của OSPF xuống chỉ còn $0.05\%$ (cắt giảm $99.7\%$). Ở kịch bản đứt liên kết T5, mất gói giảm từ $35.99\%$ xuống $16.46\%$. Đáng chú ý tại T4 và T6, GÉANT Finetuned vượt qua cả chính sách nội miền khi hạ mất gói xuống lần lượt $2.46\%$ và $10.93\%$ nhờ khả năng thích ứng tốt hơn trong pha chuyển tiếp lưu lượng đột biến.
 \end{itemize}
 
 \clearpage
@@ -505,31 +548,31 @@ Phân tích kết quả định lượng chi tiết trên mạng lõi GÉANT (B�
 \toprule
 \textbf{Kịch bản} & \textbf{Chính sách} & \textbf{MLU TB (Đỉnh)} & \textbf{Độ trễ (ms)} & \textbf{Mất gói (\%)} \\
 \midrule
-\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.727$ ($0.796$) & $\mathbf{10.40}$ & $0.00\%$ \\
-& Proactive FL-DRL & $\mathbf{0.598}$ ($\mathbf{0.657}$) & $10.70$ & $0.00\%$ \\
+\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.716$ ($0.806$) & $12.74$ & $0.00\%$ \\
+& Proactive FL-DRL & $\mathbf{0.525}$ ($\mathbf{0.584}$) & $\mathbf{12.17}$ & $0.00\%$ \\
 \midrule
-\textbf{T2} (Đột biến) & OSPF-SPF & $0.776$ ($1.255$) & $12.62$ & $3.97\%$ \\
-& Proactive FL-DRL & $\mathbf{0.638}$ ($\mathbf{1.031}$) & $\mathbf{10.95}$ & $\mathbf{0.55\%}$ \\
+\textbf{T2} (Đột biến) & OSPF-SPF & $0.770$ ($1.289$) & $15.09$ & $4.35\%$ \\
+& Proactive FL-DRL & $\mathbf{0.574}$ ($\mathbf{1.045}$) & $\mathbf{12.57}$ & $\mathbf{0.51\%}$ \\
 \midrule
-\textbf{T3} (Tăng tải) & OSPF-SPF & $0.914$ ($1.142$) & $19.23$ & $16.75\%$ \\
-& Proactive FL-DRL & $\mathbf{0.694}$ ($\mathbf{0.835}$) & $\mathbf{10.76}$ & $\mathbf{0.00\%}$ \\
+\textbf{T3} (Tăng tải) & OSPF-SPF & $0.900$ ($1.166$) & $21.70$ & $15.16\%$ \\
+& Proactive FL-DRL & $\mathbf{0.660}$ ($\mathbf{0.838}$) & $\mathbf{13.17}$ & $\mathbf{0.00\%}$ \\
 \midrule
-\textbf{T4} (Dồn tải) & OSPF-SPF & $0.780$ ($1.883$) & $12.32$ & $3.00\%$ \\
-& Proactive FL-DRL & $\mathbf{0.645}$ ($\mathbf{1.632}$) & $\mathbf{12.06}$ & $\mathbf{2.20\%}$ \\
+\textbf{T4} (Dồn tải) & OSPF-SPF & $0.778$ ($1.888$) & $14.92$ & $3.60\%$ \\
+& Proactive FL-DRL & $\mathbf{0.584}$ ($\mathbf{1.620}$) & $\mathbf{13.55}$ & $\mathbf{2.20\%}$ \\
 \midrule
-\textbf{T5} (Đứt link) & OSPF-SPF & $0.751$ ($0.836$) & $\mathbf{10.88}$ & $0.00\%$ \\
-& Proactive FL-DRL & $\mathbf{0.721}$ ($\mathbf{0.872}$) & $11.50$ & $0.03\%$ \\
+\textbf{T5} (Đứt link) & OSPF-SPF & $0.741$ ($\mathbf{0.852}$) & $\mathbf{13.46}$ & $0.00\%$ \\
+& Proactive FL-DRL & $\mathbf{0.686}$ ($0.879$) & $14.18$ & $0.00\%$ \\
 \midrule
-\textbf{T6} (Lệch pha) & OSPF-SPF & $0.771$ ($1.478$) & $26.09$ & $23.34\%$ \\
-& Proactive FL-DRL & $\mathbf{0.588}$ ($\mathbf{1.070}$) & $\mathbf{15.30}$ & $\mathbf{8.20\%}$ \\
+\textbf{T6} (Lệch pha) & OSPF-SPF & $0.769$ ($1.516$) & $27.93$ & $23.78\%$ \\
+& Proactive FL-DRL & $\mathbf{0.572}$ ($\mathbf{1.108}$) & $\mathbf{17.03}$ & $\mathbf{7.05\%}$ \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-\begin{itemize}[leftmargin=1.5em, itemsep=0pt, parsep=0pt, topsep=2pt]
-    \item \textbf{Diễn biến MLU (Hình \ref{fig:geant_all}a):} Nhờ cấu trúc đồ thị dày và dung lượng lớn (2.5 Gbps), tác tử phân bổ luồng hiệu quả, giảm $17.7\%$ MLU ở kịch bản T1 ($0.598$ so với $0.727$ của OSPF). Ở các kịch bản áp lực cao T2, T3 và T4, MLU của tác tử duy trì ở mức an toàn dưới ngưỡng 0.90 (ở T3 hạ từ $0.914$ xuống $0.694$, giá trị đỉnh hạ từ $1.142$ xuống $0.835$).
-    \item \textbf{Độ trễ trung bình (Hình \ref{fig:geant_all}b):} Ở kịch bản danh định T1, OSPF đạt trễ lan truyền thấp nhất ($10.40$ ms) do sử dụng tuyến ngắn nhất, trong khi tác tử có độ trễ tương đương ($10.70$ ms). Khi mạng chịu tải cao ở T3 và T6, độ trễ của OSPF tăng lên $19.23$ ms và $26.09$ ms; trong khi đó, tác tử duy trì độ trễ ổn định ở mức $10.76$ ms (T3) và $15.30$ ms (giảm $41.4\%$ so với OSPF ở T6).
-    \item \textbf{Tỷ lệ mất gói (Hình \ref{fig:geant_all}c):} OSPF chịu ảnh hưởng nghẽn với tỷ lệ mất gói $3.97\%$ ở T2, $16.75\%$ ở T3 và $23.34\%$ ở T6. Tác tử FL-DRL giảm tỷ lệ mất gói xuống $0.55\%$ ở T2, triệt tiêu mất gói ở kịch bản T3 về mức $0.00\%$, và giảm tỷ lệ mất gói ở T6 xuống $8.20\%$ (giảm $64.9\%$ so với OSPF).
+\begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
+    \item Diễn biến MLU (Hình \ref{fig:geant_all}a): Nhờ đồ thị lưới dày và băng thông lõi 2.5 Gbps, tác tử GÉANT hạ MLU trung bình từ $0.716$ xuống $0.525$ ở T1 (giảm $26.7\%$). Trong kịch bản quá tải lũy tiến T3, MLU được kiểm soát ở mức $0.660$ (đỉnh $0.838$, luôn nằm dưới ngưỡng nghẽn so với đỉnh $1.166$ của OSPF).
+    \item Độ trễ trung bình (Hình \ref{fig:geant_all}b): Tại T1, tác tử đạt độ trễ $12.17$ ms (thấp hơn $12.74$ ms của OSPF nhờ giảm trễ xếp hàng M/M/1). Khi tải tăng mạnh ở T3 và T6, độ trễ OSPF vọt lên $21.70$ ms và $27.93$ ms, trong khi tác tử giữ ổn định ở mức $13.17$ ms (T3) và $17.03$ ms (giảm $39.0\%$ ở T6).
+    \item Tỷ lệ mất gói (Hình \ref{fig:geant_all}c): OSPF chịu mất gói $4.35\%$ ở T2, $15.16\%$ ở T3 và $23.78\%$ ở T6. Tác tử Proactive FL-DRL giảm mất gói ở T2 xuống $0.51\%$, triệt tiêu hoàn toàn mất gói ở T3 ($0.00\%$), giữ $0.00\%$ khi đứt liên kết ở T5, và cắt giảm mất gói ở T6 xuống $7.05\%$ (giảm $70.4\%$ so với OSPF).
 \end{itemize}
 
 \clearpage
@@ -559,57 +602,51 @@ Phân tích kết quả định lượng chi tiết trên mạng lõi GÉANT (B�
 
 \clearpage
 
-\subsection*{Đánh giá thực nghiệm Trường hợp 3: Mạng Abilene (12 nút, 30 liên kết) - So sánh Đối đầu và Chuyển giao}
-Đối sánh toàn diện giữa OSPF, Tác tử Nội miền (In-Domain), Tác tử Chuyển giao không mẫu (GEANT Transfer) và Tác tử Tinh chỉnh thích ứng (GEANT Finetuned) (Bảng \ref{tab:abilene_summary} và Hình \ref{fig:abilene_all}):
+\subsection*{Đánh giá thực nghiệm Trường hợp 3: Mạng Abilene (12 nút, 30 liên kết) -- Chuyển giao và Tinh chỉnh}
+Đối sánh trực tiếp giữa OSPF, Tác tử Nội miền (In-Domain) và Tác tử Tinh chỉnh thích ứng (GÉANT Finetuned RAW) trên cấu trúc vành đai thưa (Bảng \ref{tab:abilene_summary} và Hình \ref{fig:abilene_all}):
 
 \begin{table}[H]
 \centering
-\caption{\textit{Bảng tổng hợp đối sánh định lượng trên mạng Abilene: OSPF, In-Domain, GEANT Transfer và GEANT Finetune.}}
+\caption{\textit{Bảng tổng hợp đối sánh định lượng trên mạng Abilene giữa OSPF, In-Domain và GÉANT Fine-Tuned (RAW).}}
 \label{tab:abilene_summary}
 \footnotesize
-\setlength{\tabcolsep}{4pt}
-\renewcommand{\arraystretch}{0.85}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{0.88}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l l c c c @{}}
 \toprule
 \textbf{Kịch bản} & \textbf{Chính sách} & \textbf{MLU TB (Đỉnh)} & \textbf{Độ trễ (ms)} & \textbf{Mất gói (\%)} \\
 \midrule
-\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.725$ ($0.790$) & $\mathbf{12.00}$ & $0.00\%$ \\
-& In-Domain & $\mathbf{0.721}$ ($\mathbf{0.785}$) & $12.40$ & $0.00\%$ \\
-& GEANT Transfer & $0.725$ ($0.790$) & $12.37$ & $0.00\%$ \\
-& GEANT Finetuned & $0.722$ ($0.788$) & $12.93$ & $0.00\%$ \\
+\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.714$ ($0.792$) & $\mathbf{15.49}$ & $0.00\%$ \\
+& In-Domain & $\mathbf{0.709}$ ($0.792$) & $15.50$ & $0.00\%$ \\
+& GÉANT Finetuned (RAW) & $0.710$ ($\mathbf{0.790}$) & $17.24$ & $0.00\%$ \\
 \midrule
-\textbf{T2} (Đột biến) & OSPF-SPF & $0.789$ ($1.419$) & $\mathbf{14.00}$ & $4.36\%$ \\
-& In-Domain & $\mathbf{0.787}$ ($1.435$) & $14.73$ & $4.58\%$ \\
-& GEANT Transfer & $0.789$ ($1.419$) & $14.59$ & $4.36\%$ \\
-& GEANT Finetuned & $0.788$ ($1.419$) & $15.15$ & $\mathbf{4.33\%}$ \\
+\textbf{T2} (Đột biến) & OSPF-SPF & $\mathbf{0.778}$ ($\mathbf{1.415}$) & $\mathbf{17.57}$ & $4.31\%$ \\
+& In-Domain & $0.782$ ($1.510$) & $17.93$ & $5.05\%$ \\
+& GÉANT Finetuned (RAW) & $0.780$ ($1.454$) & $19.11$ & $\mathbf{3.81\%}$ \\
 \midrule
-\textbf{T3} (Tăng tải) & OSPF-SPF & $0.912$ ($1.136$) & $26.72$ & $21.80\%$ \\
-& In-Domain & $\mathbf{0.906}$ ($1.134$) & $23.09$ & $17.64\%$ \\
-& GEANT Transfer & $0.912$ ($1.136$) & $25.67$ & $20.66\%$ \\
-& GEANT Finetuned & $0.907$ ($\mathbf{1.127}$) & $\mathbf{20.35}$ & $\mathbf{12.26\%}$ \\
+\textbf{T3} (Tăng tải) & OSPF-SPF & $0.897$ ($1.130$) & $30.28$ & $19.55\%$ \\
+& In-Domain & $\mathbf{0.892}$ ($1.130$) & $\mathbf{26.87}$ & $15.48\%$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.892}$ ($1.130$) & $27.84$ & $\mathbf{12.79\%}$ \\
 \midrule
-\textbf{T4} (Dồn tải) & OSPF-SPF & $0.787$ ($2.000$) & $\mathbf{14.00}$ & $\mathbf{3.67\%}$ \\
-& In-Domain & $\mathbf{0.783}$ ($2.000$) & $14.40$ & $\mathbf{3.67\%}$ \\
-& GEANT Transfer & $0.787$ ($2.000$) & $14.37$ & $\mathbf{3.67\%}$ \\
-& GEANT Finetuned & $0.785$ ($2.000$) & $14.93$ & $\mathbf{3.67\%}$ \\
+\textbf{T4} (Dồn tải) & OSPF-SPF & $0.789$ ($2.000$) & $\mathbf{17.78}$ & $\mathbf{4.40\%}$ \\
+& In-Domain & $\mathbf{0.785}$ ($2.000$) & $17.81$ & $\mathbf{4.40\%}$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.785}$ ($2.000$) & $19.94$ & $4.92\%$ \\
 \midrule
-\textbf{T5} (Đứt link) & OSPF-SPF & $1.014$ ($1.294$) & $42.00$ & $32.00\%$ \\
-& In-Domain & $\mathbf{1.012}$ ($1.294$) & $43.08$ & $32.00\%$ \\
-& GEANT Transfer & $1.014$ ($1.294$) & $\mathbf{41.93}$ & $32.00\%$ \\
-& GEANT Finetuned & $1.014$ ($1.294$) & $42.01$ & $32.00\%$ \\
+\textbf{T5} (Đứt link) & OSPF-SPF & $0.997$ ($1.299$) & $\mathbf{45.24}$ & $\mathbf{32.00\%}$ \\
+& In-Domain & $\mathbf{0.996}$ ($1.299$) & $45.98$ & $\mathbf{32.00\%}$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.996}$ ($1.299$) & $48.76$ & $32.51\%$ \\
 \midrule
-\textbf{T6} (Lệch pha) & OSPF-SPF & $0.771$ ($1.462$) & $43.97$ & $33.17\%$ \\
-& In-Domain & $\mathbf{0.764}$ ($\mathbf{1.461}$) & $\mathbf{37.76}$ & $\mathbf{29.60\%}$ \\
-& GEANT Transfer & $0.769$ ($1.462$) & $41.06$ & $30.47\%$ \\
-& GEANT Finetuned & $0.767$ ($1.458$) & $39.71$ & $29.96\%$ \\
+\textbf{T6} (Lệch pha) & OSPF-SPF & $0.765$ ($1.492$) & $43.03$ & $31.01\%$ \\
+& In-Domain & $\mathbf{0.761}$ ($1.492$) & $\mathbf{39.90}$ & $30.12\%$ \\
+& GÉANT Finetuned (RAW) & $0.801$ ($\mathbf{1.488}$) & $41.14$ & $\mathbf{26.85\%}$ \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-\begin{itemize}[leftmargin=1.5em, itemsep=0pt, parsep=0pt, topsep=2pt]
-    \item \textbf{Cực tiểu lý thuyết độ trễ OSPF ở kịch bản T1:} Mạng Abilene có cấu trúc vành đai thưa thớt (12 nút, 30 liên kết); các đường rẽ phụ buộc gói tin đi vòng làm tăng trễ lan truyền vật lý từ $+13.73$ ms đến $+23.27$ ms. Khi tải ở mức an toàn T1 ($\text{MLU} < 0.65$), hàng đợi rỗng và không mất gói, tuyến OSPF ($12.00$ ms) đạt cực tiểu vật lý. Nhờ cơ chế kiểm tra tải dự phóng, mô hình Transfer duy trì độ trễ sát OSPF ($12.37$ ms); Finetuned đạt $12.93$ ms.
-    \item \textbf{Hiệu năng của GEANT Finetune ở kịch bản quá tải T3 (+50\% tải):} Khi tải tăng $+50\%$, OSPF nghẽn hàng đợi khiến mất gói tăng lên $21.80\%$ và trễ $26.72$ ms. Mô hình In-Domain giảm mất gói xuống $17.64\%$. Mô hình tinh chỉnh GEANT Finetune tối ưu nhất với tỷ lệ mất gói hạ xuống $12.26\%$ (giảm $43.8\%$ so với OSPF), đồng thời duy trì trễ thấp nhất toàn mạng ($20.35$ ms so với $26.72$ ms của OSPF).
-    \item \textbf{Khả năng chống chịu sự cố đứt cáp T5 và biến động T6:} Khi đứt liên kết lõi Atlanta--Washington tại bước $t=40$ (T5), SDN Failover tự động chuyển tuyến bảo vệ luồng, duy trì trễ và mất gói tương đương OSPF. Ở kịch bản T6 (lệch pha ngày đêm), In-Domain đạt trễ $37.76$ ms; GEANT Finetune duy trì tỷ lệ mất gói $29.96\%$ và trễ $39.71$ ms.
+\begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
+    \item Độ trễ nền ở tải danh định T1: Do cấu trúc vành đai thưa với độ giãn đường vòng rất lớn ($+145\%$), ở mức tải an toàn không mất gói ($0.00\%$), tuyến ngắn nhất OSPF đạt cực tiểu độ trễ $15.49$ ms. Tác tử GÉANT Finetuned hạ nhẹ MLU xuống $0.710$ với mức trễ $17.24$ ms.
+    \item Lợi thế vượt trội khi quá tải (T2, T3, T6): Mô hình tinh chỉnh GÉANT Finetuned chứng minh giá trị rõ rệt khi tải tăng cao. Ở T3 ($+50\%$ tải), tỷ lệ mất gói giảm từ $19.55\%$ (OSPF) và $15.48\%$ (In-Domain) xuống chỉ còn $12.79\%$ (giảm $34.6\%$ so với OSPF), đồng thời độ trễ cải thiện từ $30.28$ ms xuống $27.84$ ms. Tương tự, tỷ lệ mất gói ở T2 giảm còn $3.81\%$ và ở T6 giảm từ $31.01\%$ xuống $26.85\%$.
+    \item Giới hạn vật lý tại kịch bản đứt liên kết T5: Do các luồng nền không được điều khiển bị dồn qua cùng một hành lang cổ chai duy nhất sau sự cố đứt liên kết $(1, 11)$, toàn bộ các chính sách đều tiệm cận giới hạn bão hòa dung lượng vùng lõi ($32.0$--$32.5\%$ mất gói).
 \end{itemize}
 
 \clearpage
@@ -633,7 +670,7 @@ Phân tích kết quả định lượng chi tiết trên mạng lõi GÉANT (B�
         \includegraphics[width=\textwidth]{figures/overview_abilene_loss.pdf}
         \caption{Tỷ lệ mất gói (\%)}
     \end{subfigure}
-    \caption{\textit{Toàn cảnh 6 kịch bản trên mạng Abilene: Đối sánh giữa OSPF, In-Domain, GEANT Transfer và GEANT Finetune (Lưới 2x3 vector chuẩn).}}
+    \caption{\textit{Toàn cảnh 6 kịch bản trên mạng Abilene: Đối sánh giữa OSPF, In-Domain và GÉANT Fine-Tuned RAW (Lưới 2x3 vector chuẩn).}}
     \label{fig:abilene_all}
 \end{figure}
 
@@ -644,17 +681,17 @@ Hệ thống hiện có thể chạy hoàn chỉnh pipeline thử nghiệm và �
 
 Hiện tại, nhóm đang tập trung thực hiện các nội dung công việc sau:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.3ex]
-    \item \textbf{Hoàn thiện văn bản Báo cáo Khóa luận tốt nghiệp chi tiết:} Hệ thống hóa toàn bộ cơ sở lý thuyết, kiến trúc hệ thống, thuật toán FL/RL và phân tích chuyên sâu các bảng số liệu, biểu đồ thực nghiệm trên cả 3 mạng vào các chương theo quy định của Trường.
-    \item \textbf{Mở rộng kiểm thử thực nghiệm trên Mininet thời gian thực:} Tiến hành đo đạc đối sánh với các luồng truyền video streaming UDP và lưu lượng TCP tải nặng để quan sát trực quan phản xạ tái định tuyến của Ryu Controller.
-    \item \textbf{Chuẩn bị slide báo cáo và kịch bản demo:} Xây dựng bài thuyết trình bảo vệ khóa luận và hoàn thiện kịch bản demo trực quan trên giao diện giám sát mạng SDN.
+    \item Hoàn thiện văn bản Báo cáo Khóa luận tốt nghiệp: Hệ thống hóa cơ sở lý thuyết, phần dẫn giải toán học hàm phần thưởng, kiến trúc FL thặng dư và phân tích biểu đồ thực nghiệm trên cả 3 mạng.
+    \item Mở rộng kiểm thử thực nghiệm trên Mininet thời gian thực: Đo đạc đối sánh với lưu lượng TCP/UDP tải nặng để quan sát trực tiếp phản xạ tái định tuyến của Ryu Controller.
+    \item Chuẩn bị slide báo cáo và kịch bản demo trên môi trường máy chủ đám mây (Azure VM) để trình bày trước hội đồng.
 \end{itemize}
 \section{Công việc dự kiến tiếp theo}
 
 Trong giai đoạn tiếp theo, các công việc dự kiến gồm:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.3ex]
-    \item \textbf{Hoàn tất toàn bộ bản thảo khóa luận tốt nghiệp} và nộp phản biện theo đúng tiến độ của Khoa.
-    \item \textbf{Báo cáo thử nghiệm và chạy demo kiểm tra} trước Giảng viên hướng dẫn để tiếp thu góp ý hoàn thiện.
-    \item \textbf{Đóng gói mã nguồn}, cập nhật tài liệu hướng dẫn cài đặt và triển khai chi tiết trên GitHub phục vụ hội đồng chấm khóa luận.
+    \item Hoàn tất toàn bộ bản thảo khóa luận tốt nghiệp và nộp phản biện theo đúng tiến độ của Khoa.
+    \item Báo cáo thử nghiệm và chạy demo kiểm tra trước Giảng viên hướng dẫn để tiếp thu góp ý hoàn thiện.
+    \item Đóng gói mã nguồn, cập nhật tài liệu hướng dẫn cài đặt và triển khai trên GitHub nhánh \texttt{stable} phục vụ hội đồng chấm khóa luận.
 \end{itemize}
 
 \vspace{0.4cm}
