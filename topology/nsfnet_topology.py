@@ -16,16 +16,23 @@ Ryu Controller:
 """
 
 import argparse
+import os
+import time
+import threading
 
 from mininet.topo import Topo
 from mininet.net import Mininet
 from mininet.node import RemoteController, OVSSwitch
+from mininet.link import TCLink
 from mininet.cli import CLI
 from mininet.log import setLogLevel, info
+from delay_loss_monitor import DelayLossMonitor
+from traffic_generator import TrafficGenerator
+
 
 
 # ============================================================
-# 1. GEANT ROUTERS 
+# 1. NSFNET ROUTERS
 # ============================================================
 
 ROUTERS = {
@@ -46,7 +53,7 @@ ROUTERS = {
 }
 
 # ============================================================
-# 2. GEANT PHYSICAL LINKS 
+# 2. NSFNET PHYSICAL LINKS
 # ============================================================
 
 LINKS = [
@@ -80,10 +87,72 @@ HOSTS = {
 
 
 # ============================================================
-# 4. ABILENE TOPOLOGY
+# 4. NSFNET TOPOLOGY
 # ============================================================
 
-class AbileneTopo(Topo):
+class MonitorCLI(CLI):
+
+    def __init__(self, net, monitor, traffic, scenario, duration):
+        self.monitor = monitor
+        self.traffic = traffic
+        self.scenario = scenario
+        self.duration = duration
+        self.traffic_thread = None
+
+        super().__init__(net)
+
+    def run_traffic(self):
+
+        if self.scenario == "normal":
+            self.traffic.normal(
+                duration=self.duration,
+                rate="10M"
+            )
+
+        elif self.scenario == "gradual":
+            self.traffic.gradual(
+                duration=self.duration,
+                start_rate="10M",
+                end_rate="25M",
+                steps=5
+            )
+
+        elif self.scenario == "spike":
+            self.traffic.spike(
+                duration=self.duration,
+                normal_rate="10M",
+                high_rate="35M",
+                spike_start=30,
+                spike_duration=20
+            )
+
+        elif self.scenario == "link_failure":
+            self.traffic.link_failure(
+                duration=self.duration,
+                rate="15M",
+                link=("r0", "r1"),
+                down_seconds=30
+            )
+
+    def preloop(self):
+        self.monitor.start()
+        self.traffic_thread = threading.Thread(
+            target=self.run_traffic,
+            daemon=True
+        )
+
+        self.traffic_thread.start()
+        super().preloop()
+
+    def postloop(self):
+        if self.traffic_thread is not None:
+            self.traffic_thread.join()
+
+        self.traffic.stop()
+        self.monitor.stop()
+        super().postloop()
+
+class NSFNETTopo(Topo):
     """
     11 logical routers implemented by Open vSwitch datapaths.
 
@@ -108,6 +177,7 @@ class AbileneTopo(Topo):
             self.addLink(
                 routers[src],
                 routers[dst],
+                bw=100,
             )
 
         # Create and connect all 11 end hosts
@@ -120,6 +190,7 @@ class AbileneTopo(Topo):
             self.addLink(
                 host,
                 routers[config["router"]],
+                bw=100,
             )
 
 
@@ -127,13 +198,14 @@ class AbileneTopo(Topo):
 # 5. START MININET
 # ============================================================
 
-def run(controller_ip="127.0.0.1", controller_port=6633):
-    topo = AbileneTopo()
+def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", duration=120):
+    topo = NSFNETTopo()
 
     net = Mininet(
         topo=topo,
         controller=None,
         switch=OVSSwitch,
+        link=TCLink,
         autoSetMacs=False,
         autoStaticArp=False,
         build=True,
@@ -155,6 +227,19 @@ def run(controller_ip="127.0.0.1", controller_port=6633):
     # Start switches, hosts and controller connections
     net.start()
 
+    # Lấy danh sách tất cả host
+    hosts = net.hosts
+
+    # Configure default gateways
+    info("*** Configuring host default gateways\n")
+
+    for host_name, config in HOSTS.items():
+        net.get(host_name).cmd(
+            f"ip route replace default via {config['gateway']}"
+        )
+
+    info("*** Default gateways configured\n")
+
     # Configure default gateways on all 11 end hosts
     info("*** Configuring host default gateways\n")
     for host_name, config in HOSTS.items():
@@ -163,18 +248,54 @@ def run(controller_ip="127.0.0.1", controller_port=6633):
     info("*** Default gateways configured for all hosts (h0 - h10)\n")
     info(f"*** Ryu Controller: {controller_ip}:{controller_port}\n")
 
-    info("\n*** Geant topology started successfully\n")
-    info("*** Available commands:\n")
-    info("*** nodes | net | links | dump\n")
-    info("*** h0 ip addr | h10 ip addr\n")
-    info("*** h0 ip route | h10 ip route\n")
+    delay_loss_monitor = DelayLossMonitor(
+        net=net,
+        interval=10,
+        ping_count=3,
+        max_workers=20,
+        output_file=os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "network_stats.csv"
+        ),
+        controller_ip=controller_ip,
+        controller_port=9999
+    )
+    
+    # Initialize Traffic Generator
+    traffic = TrafficGenerator(
+        net=net,
 
-    # Enter Mininet CLI
-    CLI(net)
+        flows=[
+            ("h0", "h10"),
+            ("h1", "h9"),
+            ("h2", "h8"),
+            ("h3", "h7"),
+            ("h4", "h6"),
+        ],
 
-    # Stop topology after exiting CLI
-    info("*** Stopping Abilene topology\n")
-    net.stop()
+        base_rate="10M",
+        max_rate="25M",
+        spike_rate="35M",
+
+        link_to_fail=("r0", "r1"),
+        link_down_seconds=30
+    )
+
+    try:
+        info("*** Starting Mininet CLI\n")
+        MonitorCLI(
+            net,
+            delay_loss_monitor,
+            traffic,
+            scenario,
+            duration
+        )
+
+    finally:
+        delay_loss_monitor.stop()
+        traffic.stop()
+        info("*** Stopping NSFNET topology\n")
+        net.stop()
 
 
 # ============================================================
@@ -184,6 +305,20 @@ def run(controller_ip="127.0.0.1", controller_port=6633):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="11-router Abilene Backbone topology."
+    )
+    
+    parser.add_argument(
+        "--scenario",
+        choices=["normal", "gradual", "spike", "link_failure"],
+        default="normal",
+        help="Traffic generation scenario"
+    )
+    
+    parser.add_argument(
+        "--duration",
+        type=int,
+        default=120,
+        help="Traffic duration in seconds"
     )
 
     parser.add_argument(
@@ -206,4 +341,6 @@ if __name__ == "__main__":
     run(
         controller_ip=args.controller,
         controller_port=args.port,
+        scenario=args.scenario,
+        duration=args.duration
     )

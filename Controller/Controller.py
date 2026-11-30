@@ -10,6 +10,15 @@ Universal SDN L3 Router & Topology-Aware Controller (OpenFlow 1.3)
 """
 
 import networkx as nx
+import csv
+import os
+import time
+import json
+import socket
+import re
+import threading
+from datetime import datetime
+
 from ryu.lib import hub
 from ryu.base import app_manager
 from ryu.controller import ofp_event
@@ -25,30 +34,376 @@ class UniversalRouterController(app_manager.RyuApp):
 
     def __init__(self, *args, **kwargs):
         super(UniversalRouterController, self).__init__(*args, **kwargs)
-        # Directed graph storing network topology (Nodes = DPID, Edges = Links with output ports)
+
+        # Directed graph: nodes are switch DPIDs, edges are links with output ports.
         self.net = nx.DiGraph()
 
-        self.monitor_thread = hub.spawn(self._topology_sync_loop)
-
-        # Connected switches dictionary: {dpid: datapath}
+        # Connected switches: {dpid: datapath}
         self.datapaths = {}
+        
+        self.host_ip_to_name = {
+            f"10.0.{i}.2": f"h{i}"
+            for i in range(14)
+        }
 
-        # Dynamically learned host table: {ip_addr: {'mac': mac, 'dpid': dpid, 'port': in_port}}
+        # Learned hosts: {ip: {"mac": mac, "dpid": dpid, "port": port}}
         self.hosts = {}
 
-        # Buffer for IPv4 packets waiting for destination host ARP discovery: {dst_ip: [(src_ip, msg), ...]}
+        # Buffered packets waiting for destination host discovery.
         self.packet_buffer = {}
 
-        # Virtual MAC address representing all router gateways
+        # Virtual MAC address representing router gateways.
         self.ROUTER_MAC = "00:00:00:00:fe:fe"
 
+        # Traffic monitoring configuration.
+        self.stats_interval = 5
+        self.link_bw_mbps = 100.0
+        self.port_stats_previous = {}
+        # Save CSV next to this controller file.
+        self.stats_csv = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "network_stats.csv"
+        )
+
+        # Delay/Loss is measured by a Mininet-side probe and sent to Ryu via UDP.
+        self.delay_loss_udp_host = "0.0.0.0"
+        self.delay_loss_udp_port = 9999
+        self.csv_lock = hub.Semaphore(1)
+
+        # Metrics for the Reinforcement Learning (RL) agent.
+        self.rl_metrics_interval = 5
+        self.metrics_max_age = 15
+        self.latest_port_stats = {}       # {(dpid, port): latest rate/utilization}
+        self.latest_delay_loss = {}       # {(source, destination): latest probe result}
+        self.rl_metrics_csv = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "rl_metrics.csv"
+        )
+
+        # Create a separate CSV that RL can read without parsing raw port records.
+        if not os.path.exists(self.rl_metrics_csv) or os.path.getsize(self.rl_metrics_csv) == 0:
+            with open(self.rl_metrics_csv, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow([
+                    "timestamp",
+                    "throughput_mbps",
+                    "e2e_delay_ms",
+                    "packet_loss_ratio_pct",
+                    "mlu_pct"
+                ])
+
+        # Create CSV file and header once.
+        if not os.path.exists(self.stats_csv) or os.path.getsize(self.stats_csv) == 0:
+            with open(self.stats_csv, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow([
+                    "timestamp",
+                    "record_type",
+
+                    # Switch port information
+                    "dpid",
+                    "port",
+                    "rx_mbps",
+                    "tx_mbps",
+                    "rx_utilization_pct",
+                    "tx_utilization_pct",
+                    "rx_packets",
+                    "tx_packets",
+                    "rx_errors",
+                    "tx_errors",
+
+                    ])
+
+        # Start background tasks only after all attributes are initialized.
+        self.monitor_thread = hub.spawn(self._topology_sync_loop)
+        self.stats_thread = hub.spawn(self._monitor_ports)
+        self.delay_loss_thread = hub.spawn(self._receive_delay_loss)
+        self.rl_metrics_thread = hub.spawn(self._write_rl_metrics_loop)
+
     def _topology_sync_loop(self):
+        """Refresh the discovered switch/link topology every 2 seconds."""
         while True:
             hub.sleep(2)
             try:
                 self.update_topology(None)
-            except Exception:
-                pass
+            except Exception as e:
+                self.logger.exception("Topology synchronization failed: %s", e)
+
+    def _monitor_ports(self):
+        """Request OpenFlow port counters from every connected switch."""
+        while True:
+            for datapath in list(self.datapaths.values()):
+                try:
+                    ofproto = datapath.ofproto
+                    parser = datapath.ofproto_parser
+                    request = parser.OFPPortStatsRequest(
+                        datapath,
+                        0,
+                        ofproto.OFPP_ANY
+                    )
+                    datapath.send_msg(request)
+                except Exception as e:
+                    self.logger.warning(
+                        "Could not request port stats from switch %s: %s",
+                        datapath.id,
+                        e
+                    )
+            hub.sleep(self.stats_interval)
+
+    def _receive_delay_loss(self):
+        """
+        Receive RTT and packet-loss measurements from a Mininet-side probe.
+        Each UDP JSON message represents one source-destination measurement.
+        """
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((self.delay_loss_udp_host, self.delay_loss_udp_port))
+        self.logger.info(
+            "[Delay/Loss] UDP receiver listening on %s:%s",
+            self.delay_loss_udp_host,
+            self.delay_loss_udp_port
+        )
+
+        while True:
+            try:
+                data, address = sock.recvfrom(4096)
+                item = json.loads(data.decode("utf-8"))
+
+                source = str(item["source"])
+                destination = str(item["destination"])
+                rtt_avg = item.get("rtt_avg_ms")
+                packet_loss = item.get("packet_loss_pct")
+                transmitted = item.get("ping_transmitted")
+                received = item.get("ping_received")
+                timestamp = item.get("timestamp") or time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime()
+                )
+
+                # Keep the newest measurement for each host pair for RL metrics.
+                pair_key = (source, destination)
+                self.latest_delay_loss[pair_key] = {
+                    "received_at": time.time(),
+                    "rtt_avg_ms": (
+                        float(rtt_avg) if rtt_avg not in (None, "") else None
+                    ),
+                    "packet_loss_pct": (
+                        float(packet_loss) if packet_loss not in (None, "") else None
+                    ),
+                    "ping_transmitted": (
+                        int(transmitted) if transmitted not in (None, "") else 0
+                    ),
+                    "ping_received": (
+                        int(received) if received not in (None, "") else 0
+                    )
+                }
+
+                # Same 18-column CSV structure as the port-stat records.
+                row = [
+                    timestamp, "end_to_end", source, destination,
+                    "", "", "", "", "", "", "", "", "", "",
+                    rtt_avg if rtt_avg is not None else "",
+                    packet_loss if packet_loss is not None else "",
+                    transmitted if transmitted is not None else "",
+                    received if received is not None else ""
+                ]
+
+                with self.csv_lock:
+                    with open(self.stats_csv, "a", newline="") as f:
+                        csv.writer(f).writerow(row)
+
+                self.logger.info(
+                    "[Delay/Loss] %s -> %s | RTT: %s ms | Loss: %s%%",
+                    source, destination, rtt_avg, packet_loss
+                )
+
+            except (ValueError, KeyError, UnicodeDecodeError) as e:
+                self.logger.warning("[Delay/Loss] Invalid UDP measurement: %s", e)
+            except OSError as e:
+                self.logger.error("[Delay/Loss] UDP/CSV error: %s", e)
+                hub.sleep(1)
+            except Exception as e:
+                self.logger.exception("[Delay/Loss] Receiver error: %s", e)
+
+
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def port_stats_reply_handler(self, ev):
+        """Calculate per-port RX/TX rates and append them to the CSV file."""
+        msg = ev.msg
+        datapath = msg.datapath
+        dpid = datapath.id
+
+        current_time = time.time()
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(current_time))
+        rows = []
+
+        for stat in msg.body:
+            port_no = stat.port_no
+
+            # Ignore reserved OpenFlow ports.
+            if port_no >= datapath.ofproto.OFPP_MAX:
+                continue
+
+            key = (dpid, port_no)
+            current_rx = stat.rx_bytes
+            current_tx = stat.tx_bytes
+
+            previous = self.port_stats_previous.get(key)
+            if previous is not None:
+                elapsed = current_time - previous["time"]
+
+                if elapsed > 0:
+                    # max() protects against counter reset/restart.
+                    rx_delta = max(0, current_rx - previous["rx_bytes"])
+                    tx_delta = max(0, current_tx - previous["tx_bytes"])
+
+                    # Convert bytes over the interval to megabits per second.
+                    rx_mbps = (rx_delta * 8.0) / elapsed / 1_000_000
+                    tx_mbps = (tx_delta * 8.0) / elapsed / 1_000_000
+
+                    rx_util = (rx_mbps / self.link_bw_mbps) * 100.0
+                    tx_util = (tx_mbps / self.link_bw_mbps) * 100.0
+
+                    self.latest_port_stats[key] = {
+                        "sampled_at": current_time,
+                        "rx_mbps": rx_mbps,
+                        "tx_mbps": tx_mbps,
+                        "rx_utilization_pct": rx_util,
+                        "tx_utilization_pct": tx_util
+                    }
+
+                    rows.append([
+                        timestamp,
+                        "port",
+                        dpid,
+                        port_no,
+                        round(rx_mbps, 4),
+                        round(tx_mbps, 4),
+                        round(rx_util, 2),
+                        round(tx_util, 2),
+                        stat.rx_packets,
+                        stat.tx_packets,
+                        stat.rx_errors,
+                        stat.tx_errors,
+                    ])
+
+            # Store current counters for the next sample.
+            self.port_stats_previous[key] = {
+                "time": current_time,
+                "rx_bytes": current_rx,
+                "tx_bytes": current_tx
+            }
+
+        if rows:
+            try:
+                with self.csv_lock:
+                    with open(self.stats_csv, "a", newline="") as f:
+                        writer = csv.writer(f)
+                        writer.writerows(rows)
+
+                self.logger.info(
+                    "[Port Stats] Switch %s: recorded %s ports",
+                    dpid,
+                    len(rows)
+                )
+            except OSError as e:
+                self.logger.error("Could not write %s: %s", self.stats_csv, e)
+
+    def _write_rl_metrics_loop(self):
+        """Aggregate current network measurements into rl_metrics.csv."""
+        while True:
+            hub.sleep(self.rl_metrics_interval)
+            try:
+                now = time.time()
+                timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+
+                # Identify switch-to-switch output ports from the discovered topology.
+                inter_switch_ports = {
+                    (src_dpid, link_data["port"])
+                    for src_dpid, _dst_dpid, link_data in self.net.edges(data=True)
+                    if "port" in link_data
+                }
+
+                # Use fresh port samples only; stale counters must not affect RL state.
+                fresh_ports = {
+                    key: value
+                    for key, value in self.latest_port_stats.items()
+                    if now - value["sampled_at"] <= self.metrics_max_age
+                }
+
+                # Aggregate throughput at host-facing egress ports.
+                # Inter-switch ports are excluded to avoid counting traffic at every hop.
+                host_egress_rates = [
+                    value["tx_mbps"]
+                    for key, value in fresh_ports.items()
+                    if key not in inter_switch_ports
+                ]
+                throughput_mbps = (
+                    sum(host_egress_rates)
+                    if self.net.number_of_edges() > 0 and host_egress_rates
+                    else None
+                )
+
+                # MLU is the maximum TX utilization over all directed inter-switch links.
+                link_utilizations = [
+                    fresh_ports[key]["tx_utilization_pct"]
+                    for key in inter_switch_ports
+                    if key in fresh_ports
+                ]
+                mlu_pct = max(link_utilizations) if link_utilizations else None
+
+                # Keep only recent end-to-end probe measurements.
+                fresh_delay_loss = [
+                    value
+                    for value in self.latest_delay_loss.values()
+                    if now - value["received_at"] <= self.metrics_max_age
+                ]
+
+                # Average RTT across pairs that received at least one ping reply.
+                valid_rtts = [
+                    value["rtt_avg_ms"]
+                    for value in fresh_delay_loss
+                    if value["rtt_avg_ms"] is not None
+                    and value["ping_received"] > 0
+                ]
+                e2e_delay_ms = (
+                    sum(valid_rtts) / len(valid_rtts) if valid_rtts else None
+                )
+
+                # Weighted PLR: total lost packets / total transmitted packets.
+                total_transmitted = sum(
+                    value["ping_transmitted"] for value in fresh_delay_loss
+                )
+                total_received = sum(
+                    value["ping_received"] for value in fresh_delay_loss
+                )
+                packet_loss_ratio_pct = (
+                    ((total_transmitted - total_received) / total_transmitted) * 100.0
+                    if total_transmitted > 0 else None
+                )
+
+                row = [
+                    timestamp,
+                    "" if throughput_mbps is None else round(throughput_mbps, 4),
+                    "" if e2e_delay_ms is None else round(e2e_delay_ms, 4),
+                    "" if packet_loss_ratio_pct is None else round(packet_loss_ratio_pct, 4),
+                    "" if mlu_pct is None else round(mlu_pct, 4)
+                ]
+
+                with self.csv_lock:
+                    with open(self.rl_metrics_csv, "a", newline="") as f:
+                        csv.writer(f).writerow(row)
+
+                self.logger.info(
+                    "[RL Metrics] Throughput=%s Mbps | E2E Delay=%s ms | "
+                    "PLR=%s%% | MLU=%s%%",
+                    row[1] if row[1] != "" else "N/A",
+                    row[2] if row[2] != "" else "N/A",
+                    row[3] if row[3] != "" else "N/A",
+                    row[4] if row[4] != "" else "N/A"
+                )
+
+            except Exception as e:
+                self.logger.exception("[RL Metrics] Could not aggregate metrics: %s", e)
 
     # ============================================================
     # 1. SWITCH INITIALIZATION & TABLE-MISS FLOW
@@ -143,7 +498,7 @@ class UniversalRouterController(app_manager.RyuApp):
 
             # Learn host location only if packet arrives from an edge (host-facing) port
             if not is_inter_router_port and src_ip not in self.hosts:
-                self.hosts[src_ip] = {'mac': src_mac, 'dpid': dpid, 'port': in_port}
+                self.hosts[src_ip] = {'mac': src_mac, 'dpid': dpid, 'port': in_port, "host_name": self.host_ip_to_name.get(src_ip, src_ip)}
                 self.logger.info(f"[Host Learned] IP: {src_ip} | MAC: {src_mac} | Router: r{dpid-1} (port {in_port})")
 
                 # Flush any buffered packets waiting for this newly discovered host
@@ -165,7 +520,7 @@ class UniversalRouterController(app_manager.RyuApp):
 
             # Learn source host if the first packet is IPv4
             if not is_inter_router_port and src_ip not in self.hosts:
-                self.hosts[src_ip] = {'mac': eth.src, 'dpid': dpid, 'port': in_port}
+                self.hosts[src_ip] = {'mac': eth.src, 'dpid': dpid, 'port': in_port, "host_name": self.host_ip_to_name.get(src_ip, src_ip)}
                 self.logger.info(f"[Host Learned] IP: {src_ip} | MAC: {eth.src} | Router: r{dpid-1} (port {in_port})")
 
             # Reply to ICMP Echo Request (ping) destined to any Router Gateway IP (10.0.x.1)
@@ -360,3 +715,130 @@ class UniversalRouterController(app_manager.RyuApp):
             data=msg.data
         )
         first_dp.send_msg(out)
+
+
+# ============================================================
+# MININET-SIDE PROBE (same file; instantiated by the Mininet topology)
+# ============================================================
+class DelayLossProbe:
+    def __init__(
+        self,
+        net,
+        host_pairs=None,
+        interval=5,
+        ping_count=5,
+        controller_ip="127.0.0.1",
+        controller_port=9999,
+    ):
+        self.net = net
+        self.host_pairs = host_pairs or [("h0", "h13")]
+        self.interval = interval
+        self.ping_count = ping_count
+        self.controller_address = (controller_ip, controller_port)
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def measure_pair(self, src_name, dst_name):
+        src = self.net.get(src_name)
+        dst = self.net.get(dst_name)
+
+        command = (
+            f"ping -n -c {self.ping_count} -W 1 -i 0.2 {dst.IP()}"
+        )
+        output = src.cmd(command)
+
+        packet_match = re.search(
+            r"(\d+)\s+packets transmitted,\s*"
+            r"(\d+)\s+(?:packets )?received,\s*"
+            r"([\d.]+)%\s*packet loss",
+            output,
+            re.IGNORECASE,
+        )
+
+        if packet_match:
+            transmitted = int(packet_match.group(1))
+            received = int(packet_match.group(2))
+            packet_loss = float(packet_match.group(3))
+        else:
+            transmitted = self.ping_count
+            received = 0
+            packet_loss = 100.0
+
+        rtt_match = re.search(
+            r"(?:rtt|round-trip).*?=\s*[\d.]+/([\d.]+)/[\d.]+",
+            output,
+            re.IGNORECASE | re.DOTALL,
+        )
+        rtt_avg = (
+            float(rtt_match.group(1))
+            if rtt_match and received > 0
+            else None
+        )
+
+        return rtt_avg, packet_loss, transmitted, received
+
+    def _send_measurement(self, src_name, dst_name, rtt, loss, sent, received):
+        payload = {
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "source": src_name,
+            "destination": dst_name,
+            "rtt_avg_ms": rtt,
+            "packet_loss_pct": loss,
+            "ping_transmitted": sent,
+            "ping_received": received,
+        }
+        self.sock.sendto(
+            json.dumps(payload).encode("utf-8"),
+            self.controller_address,
+        )
+
+    def _monitor_loop(self):
+        while not self.stop_event.is_set():
+            cycle_start = time.time()
+
+            for src_name, dst_name in self.host_pairs:
+                if self.stop_event.is_set():
+                    break
+                try:
+                    rtt, loss, sent, received = self.measure_pair(
+                        src_name, dst_name
+                    )
+                    self._send_measurement(
+                        src_name, dst_name, rtt, loss, sent, received
+                    )
+                    print(
+                        f"[DELAY/LOSS] {src_name} -> {dst_name} | "
+                        f"RTT={rtt if rtt is not None else 'N/A'} ms | "
+                        f"PLR={loss:.2f}% ({received}/{sent}) | "
+                        f"sent to {self.controller_address[0]}:{self.controller_address[1]}"
+                    )
+                except Exception as exc:
+                    print(
+                        f"[DELAY/LOSS ERROR] {src_name} -> {dst_name}: {exc}"
+                    )
+
+            elapsed = time.time() - cycle_start
+            self.stop_event.wait(max(0, self.interval - elapsed))
+
+    def start(self):
+        if self.thread and self.thread.is_alive():
+            return
+        self.stop_event.clear()
+        self.thread = threading.Thread(
+            target=self._monitor_loop,
+            name="delay-loss-probe",
+            daemon=True,
+        )
+        self.thread.start()
+        print(
+            f"[DELAY/LOSS] Probe started; UDP target="
+            f"{self.controller_address[0]}:{self.controller_address[1]}"
+        )
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=7)
+        self.sock.close()
+        print("[DELAY/LOSS] Probe stopped")
