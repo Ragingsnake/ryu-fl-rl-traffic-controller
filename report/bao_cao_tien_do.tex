@@ -294,8 +294,8 @@ Quy trình thực thi logic chuyển trạng thái của môi trường được
 \State \quad \texttt{flapped = count(actions[flow] != prev\_actions[flow])}
 \State \quad \texttt{churn = flapped / total\_managed\_flows}
 
-\State 8. Điều chỉnh trọng số phạt trễ theo mức tải mạng:
-\State \quad \texttt{w\_delay = 0.8 if MLU < 0.65 else 0.3}
+\State 8. Điều chỉnh trọng số phạt trễ theo tải nền OSPF (tránh lách phạt bằng tự gây nghẽn):
+\State \quad \texttt{w\_delay = 0.8 if MLU\_base < 0.65 else 0.3}
 
 \State 9. Tính điểm phần thưởng tổng hợp:
 \State \quad \texttt{penalty = 1.0 * MLU + 0.5 * norm\_delay + w\_delay * excess\_delay}
@@ -319,7 +319,7 @@ Hàm phần thưởng được thiết kế nhằm cân bằng giữa việc gi�
 \begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
     \item Chuẩn hóa hàm mục tiêu về tải cực đại ($w_{\text{mlu}} = 1.0$): Trong bài toán tối ưu đa mục tiêu vô hướng hóa (Scalarized MDP), tồn tại 1 bậc tự do tỷ lệ chung. Do cả 5 đại lượng đánh giá đều có miền biến thiên tương đương trên $[0, 1]$ (ngoại trừ $D^{\text{excess}}$), việc neo $w_{\text{mlu}} = 1.0$ biến mọi trọng số còn lại thành hệ số đánh đổi trực tiếp (Marginal Rate of Substitution) so với $100\%$ tải cực đại.
     \item Ngưỡng chuyển vùng chủ động ($\tau = 0.65$): Gói tin bắt đầu rơi hàng loạt tại $u_{\text{drop}} = 0.90$. Trừ đi dự phòng sai số dự báo lưu lượng ($\epsilon_{\text{FL}} \le 0.05$) và khoảng đệm đột biến tải tức thời ($\Delta u_{\text{burst}} = 0.20$), điểm kích hoạt rẽ nhánh an toàn phải thỏa mãn $\tau = 0.90 - 0.20 - 0.05 = 0.65$. Tại $u = 0.65$, độ dốc trễ hàng đợi chuẩn hóa M/M/1 $\frac{d}{du}\left(\frac{u}{1-u}\right) = (1-0.65)^{-2} \approx 8.16$ bắt đầu đi vào vùng tăng phi tuyến. Đối với topo vành đai thưa ($\bar{d} = |\mathcal{E}|/|V| < 2.75$ như Abilene, nơi đường vòng dài gấp $\sim 1.45\times$), \texttt{RewardConfig.for\_graph} tự động nâng ngưỡng lên $0.78$ và tăng hệ số giữ đường ngắn ($w_{\text{delay}}^{\text{calm}} = 2.5, w_{\text{mlu}} = 0.5$).
-    \item Tỷ trọng trễ chuẩn hóa và trễ đường vòng ($w_D = 0.5$, $w_{\text{delay}} \in \{0.8, 0.3\}$): Vì chuẩn hóa dùng trần $D_{\max} = 3 D_{\text{base}}$, nên $\bar{D}_t^{\text{norm}} = \frac{1}{3} + \frac{1}{3} D_t^{\text{excess}}$. Suy ra tổng chi phí biên cho mỗi đơn vị giãn đường vòng $\delta = D_t^{\text{excess}}$ là $S_{\text{delay}} = \frac{w_D}{3} + w_{\text{delay}}$. Chọn $w_D = 0.5$ giữ trễ nền phụ thuộc $\frac{0.5}{3} \approx 0.167$. Khi mạng thông thoáng ($\text{MLU} < 0.65$), cần ưu tiên ngang hàng 1:1 giữa độ trễ đường vòng và MLU ($S_{\text{delay}}^{\text{calm}} \approx 1.0 \Rightarrow w_{\text{delay}}^{\text{calm}} = 1.0 - 0.167 \approx 0.8$). Khi mạng bước vào vùng nghẽn ($\text{MLU} \ge 0.65$), hệ thống nới tỷ lệ đánh đổi xuống 2:1 thiên về giảm tải ($S_{\text{delay}}^{\text{cong}} \approx 0.5 \Rightarrow w_{\text{delay}}^{\text{cong}} = 0.5 - 0.167 \approx 0.3$).
+    \item Tỷ trọng trễ chuẩn hóa và trễ đường vòng ($w_D = 0.5$, $w_{\text{delay}} \in \{0.8, 0.3\}$): Vì chuẩn hóa dùng trần $D_{\max} = 3 D_{\text{base}}$, nên $\bar{D}_t^{\text{norm}} = \frac{1}{3} + \frac{1}{3} D_t^{\text{excess}}$. Suy ra tổng chi phí biên cho mỗi đơn vị giãn đường vòng $\delta = D_t^{\text{excess}}$ là $S_{\text{delay}} = \frac{w_D}{3} + w_{\text{delay}}$. Chọn $w_D = 0.5$ giữ trễ nền phụ thuộc $\frac{0.5}{3} \approx 0.167$. Để triệt tiêu hiện tượng tác tử cố tình đẩy tải vượt ngưỡng $\tau$ nhằm giảm trọng số phạt trễ (reward hacking), điều kiện chuyển vùng được neo vào tải nền OSPF ngoại sinh ($\text{MLU}_{\text{base}} < \tau$). Khi mạng thông thoáng ($\text{MLU}_{\text{base}} < 0.65$), ưu tiên ngang hàng 1:1 giữa độ trễ đường vòng và MLU ($S_{\text{delay}}^{\text{calm}} \approx 1.0 \Rightarrow w_{\text{delay}}^{\text{calm}} = 1.0 - 0.167 \approx 0.8$). Khi tải nhu cầu vượt ngưỡng ($\text{MLU}_{\text{base}} \ge 0.65$), hệ thống nới tỷ lệ đánh đổi xuống 2:1 thiên về giảm tải ($S_{\text{delay}}^{\text{cong}} \approx 0.5 \Rightarrow w_{\text{delay}}^{\text{cong}} = 0.5 - 0.167 \approx 0.3$).
     \item Ngưỡng cân bằng mất gói ($w_{\text{loss}} = 3.0$): Chuyển một luồng qua đường vòng làm tăng trễ vùng nghẽn $+40\%$ tốn chi phí $\Delta C_{\text{detour}} \approx 0.47 \times 0.40 + \Delta\text{churn} \approx 0.20\text{--}0.25$. Để tác tử lập tức di tản luồng ngay khi mạng chớm rớt khoảng $\Delta \bar{L}_{\min} \approx 8.5\%$ lưu lượng, cần thỏa điều kiện bất đẳng thức $w_{\text{loss}} > \frac{0.25}{0.085} \approx 2.94$, dẫn tới lựa chọn $w_{\text{loss}} = 3.0$ (tránh thổi phồng phương sai Critic như giá trị cực đoan $40.0$).
     \item Vùng chết chống rung giật tuyến ($w_{\text{churn}} = 0.08$): Đảo 1 trên 20 luồng quản lý tạo ra $\Delta \text{Churn} = 0.05$. Để lọc bỏ dao động nhiễu nhỏ dưới $0.4\%$ tải ($0.004$) mà không cản trở các cú chuyển hướng thực thụ ($\Delta\text{MLU} \ge 2\%$), ta cố định $w_{\text{churn}} = \frac{0.004}{0.05} = 0.08$.
 \end{itemize}
@@ -560,18 +560,18 @@ Phân tích kết quả định lượng chi tiết trên mạng lõi GÉANT (B�
 \textbf{T4} (Dồn tải) & OSPF-SPF & $0.778$ ($1.888$) & $14.92$ & $3.60\%$ \\
 & Proactive FL-DRL & $\mathbf{0.584}$ ($\mathbf{1.620}$) & $\mathbf{13.55}$ & $\mathbf{2.20\%}$ \\
 \midrule
-\textbf{T5} (Đứt link) & OSPF-SPF & $0.741$ ($\mathbf{0.852}$) & $\mathbf{13.46}$ & $0.00\%$ \\
-& Proactive FL-DRL & $\mathbf{0.686}$ ($0.879$) & $14.18$ & $0.00\%$ \\
+\textbf{T5} (Đứt link) & OSPF-SPF & $0.741$ ($0.852$) & $13.46$ & $0.00\%$ \\
+& Proactive FL-DRL & $\mathbf{0.537}$ ($\mathbf{0.617}$) & $\mathbf{13.03}$ & $0.00\%$ \\
 \midrule
 \textbf{T6} (Lệch pha) & OSPF-SPF & $0.769$ ($1.516$) & $27.93$ & $23.78\%$ \\
-& Proactive FL-DRL & $\mathbf{0.572}$ ($\mathbf{1.108}$) & $\mathbf{17.03}$ & $\mathbf{7.05\%}$ \\
+& Proactive FL-DRL & $\mathbf{0.563}$ ($\mathbf{1.108}$) & $\mathbf{17.05}$ & $\mathbf{7.05\%}$ \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
 \begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
-    \item Diễn biến MLU (Hình \ref{fig:geant_all}a): Nhờ đồ thị lưới dày và băng thông lõi 2.5 Gbps, tác tử GÉANT hạ MLU trung bình từ $0.716$ xuống $0.525$ ở T1 (giảm $26.7\%$). Trong kịch bản quá tải lũy tiến T3, MLU được kiểm soát ở mức $0.660$ (đỉnh $0.838$, luôn nằm dưới ngưỡng nghẽn so với đỉnh $1.166$ của OSPF).
-    \item Độ trễ trung bình (Hình \ref{fig:geant_all}b): Tại T1, tác tử đạt độ trễ $12.17$ ms (thấp hơn $12.74$ ms của OSPF nhờ giảm trễ xếp hàng M/M/1). Khi tải tăng mạnh ở T3 và T6, độ trễ OSPF vọt lên $21.70$ ms và $27.93$ ms, trong khi tác tử giữ ổn định ở mức $13.17$ ms (T3) và $17.03$ ms (giảm $39.0\%$ ở T6).
+    \item Diễn biến MLU (Hình \ref{fig:geant_all}a): Nhờ đồ thị lưới dày và băng thông lõi 2.5 Gbps kết hợp huấn luyện kháng lỗi hồi quy, tác tử GÉANT hạ MLU trung bình từ $0.716$ xuống $0.525$ ở T1 (giảm $26.7\%$) và hạ đỉnh MLU khi đứt liên kết T5 từ $0.852$ xuống còn $0.617$ (giảm $27.6\%$). Trong kịch bản quá tải lũy tiến T3, MLU được kiểm soát ở mức $0.660$ (đỉnh $0.838$, luôn nằm dưới ngưỡng nghẽn so với đỉnh $1.166$ của OSPF).
+    \item Độ trễ trung bình (Hình \ref{fig:geant_all}b): Tại T1 và T5, tác tử đều đạt độ trễ thấp hơn OSPF ($12.17$ ms so với $12.74$ ms ở T1; $13.03$ ms so với $13.46$ ms khi đứt liên kết T5). Khi tải tăng mạnh ở T3 và T6, độ trễ OSPF vọt lên $21.70$ ms và $27.93$ ms, trong khi tác tử giữ ổn định ở mức $13.17$ ms (T3) và $17.05$ ms (giảm $39.0\%$ ở T6).
     \item Tỷ lệ mất gói (Hình \ref{fig:geant_all}c): OSPF chịu mất gói $4.35\%$ ở T2, $15.16\%$ ở T3 và $23.78\%$ ở T6. Tác tử Proactive FL-DRL giảm mất gói ở T2 xuống $0.51\%$, triệt tiêu hoàn toàn mất gói ở T3 ($0.00\%$), giữ $0.00\%$ khi đứt liên kết ở T5, và cắt giảm mất gói ở T6 xuống $7.05\%$ (giảm $70.4\%$ so với OSPF).
 \end{itemize}
 
@@ -616,37 +616,37 @@ Phân tích kết quả định lượng chi tiết trên mạng lõi GÉANT (B�
 \toprule
 \textbf{Kịch bản} & \textbf{Chính sách} & \textbf{MLU TB (Đỉnh)} & \textbf{Độ trễ (ms)} & \textbf{Mất gói (\%)} \\
 \midrule
-\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.714$ ($0.792$) & $\mathbf{15.49}$ & $0.00\%$ \\
-& In-Domain & $\mathbf{0.709}$ ($0.792$) & $15.50$ & $0.00\%$ \\
-& GÉANT Finetuned (RAW) & $0.710$ ($\mathbf{0.790}$) & $17.24$ & $0.00\%$ \\
+\textbf{T1} (Chu kỳ) & OSPF-SPF & $0.714$ ($0.792$) & $15.49$ & $0.00\%$ \\
+& In-Domain & $0.709$ ($0.792$) & $15.50$ & $0.00\%$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.699}$ ($\mathbf{0.771}$) & $\mathbf{15.38}$ & $0.00\%$ \\
 \midrule
-\textbf{T2} (Đột biến) & OSPF-SPF & $\mathbf{0.778}$ ($\mathbf{1.415}$) & $\mathbf{17.57}$ & $4.31\%$ \\
+\textbf{T2} (Đột biến) & OSPF-SPF & $0.778$ ($\mathbf{1.415}$) & $17.57$ & $4.31\%$ \\
 & In-Domain & $0.782$ ($1.510$) & $17.93$ & $5.05\%$ \\
-& GÉANT Finetuned (RAW) & $0.780$ ($1.454$) & $19.11$ & $\mathbf{3.81\%}$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.769}$ ($1.511$) & $\mathbf{17.18}$ & $\mathbf{3.60\%}$ \\
 \midrule
-\textbf{T3} (Tăng tải) & OSPF-SPF & $0.897$ ($1.130$) & $30.28$ & $19.55\%$ \\
-& In-Domain & $\mathbf{0.892}$ ($1.130$) & $\mathbf{26.87}$ & $15.48\%$ \\
-& GÉANT Finetuned (RAW) & $\mathbf{0.892}$ ($1.130$) & $27.84$ & $\mathbf{12.79\%}$ \\
+\textbf{T3} (Tăng tải) & OSPF-SPF & $0.897$ ($\mathbf{1.130}$) & $30.28$ & $19.55\%$ \\
+& In-Domain & $0.892$ ($\mathbf{1.130}$) & $26.87$ & $15.48\%$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.868}$ ($1.250$) & $\mathbf{23.48}$ & $\mathbf{9.36\%}$ \\
 \midrule
-\textbf{T4} (Dồn tải) & OSPF-SPF & $0.789$ ($2.000$) & $\mathbf{17.78}$ & $\mathbf{4.40\%}$ \\
-& In-Domain & $\mathbf{0.785}$ ($2.000$) & $17.81$ & $\mathbf{4.40\%}$ \\
-& GÉANT Finetuned (RAW) & $\mathbf{0.785}$ ($2.000$) & $19.94$ & $4.92\%$ \\
+\textbf{T4} (Dồn tải) & OSPF-SPF & $0.789$ ($2.000$) & $17.78$ & $\mathbf{4.40\%}$ \\
+& In-Domain & $0.785$ ($2.000$) & $17.81$ & $\mathbf{4.40\%}$ \\
+& GÉANT Finetuned (RAW) & $\mathbf{0.775}$ ($2.000$) & $\mathbf{17.75}$ & $\mathbf{4.40\%}$ \\
 \midrule
-\textbf{T5} (Đứt link) & OSPF-SPF & $0.997$ ($1.299$) & $\mathbf{45.24}$ & $\mathbf{32.00\%}$ \\
+\textbf{T5} (Đứt link) & OSPF-SPF & $0.997$ ($1.299$) & $45.24$ & $\mathbf{32.00\%}$ \\
 & In-Domain & $\mathbf{0.996}$ ($1.299$) & $45.98$ & $\mathbf{32.00\%}$ \\
-& GÉANT Finetuned (RAW) & $\mathbf{0.996}$ ($1.299$) & $48.76$ & $32.51\%$ \\
+& GÉANT Finetuned (RAW) & $0.997$ ($1.299$) & $\mathbf{43.43}$ & $\mathbf{32.00\%}$ \\
 \midrule
-\textbf{T6} (Lệch pha) & OSPF-SPF & $0.765$ ($1.492$) & $43.03$ & $31.01\%$ \\
-& In-Domain & $\mathbf{0.761}$ ($1.492$) & $\mathbf{39.90}$ & $30.12\%$ \\
-& GÉANT Finetuned (RAW) & $0.801$ ($\mathbf{1.488}$) & $41.14$ & $\mathbf{26.85\%}$ \\
+\textbf{T6} (Lệch pha) & OSPF-SPF & $0.765$ ($\mathbf{1.492}$) & $43.03$ & $31.01\%$ \\
+& In-Domain & $\mathbf{0.761}$ ($\mathbf{1.492}$) & $39.90$ & $30.12\%$ \\
+& GÉANT Finetuned (RAW) & $0.814$ ($1.667$) & $\mathbf{33.63}$ & $\mathbf{21.85\%}$ \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
 \begin{itemize}[leftmargin=1.5em, itemsep=0.2ex]
-    \item Độ trễ nền ở tải danh định T1: Do cấu trúc vành đai thưa với độ giãn đường vòng rất lớn ($+145\%$), ở mức tải an toàn không mất gói ($0.00\%$), tuyến ngắn nhất OSPF đạt cực tiểu độ trễ $15.49$ ms. Tác tử GÉANT Finetuned hạ nhẹ MLU xuống $0.710$ với mức trễ $17.24$ ms.
-    \item Lợi thế vượt trội khi quá tải (T2, T3, T6): Mô hình tinh chỉnh GÉANT Finetuned chứng minh giá trị rõ rệt khi tải tăng cao. Ở T3 ($+50\%$ tải), tỷ lệ mất gói giảm từ $19.55\%$ (OSPF) và $15.48\%$ (In-Domain) xuống chỉ còn $12.79\%$ (giảm $34.6\%$ so với OSPF), đồng thời độ trễ cải thiện từ $30.28$ ms xuống $27.84$ ms. Tương tự, tỷ lệ mất gói ở T2 giảm còn $3.81\%$ và ở T6 giảm từ $31.01\%$ xuống $26.85\%$.
-    \item Giới hạn vật lý tại kịch bản đứt liên kết T5: Do các luồng nền không được điều khiển bị dồn qua cùng một hành lang cổ chai duy nhất sau sự cố đứt liên kết $(1, 11)$, toàn bộ các chính sách đều tiệm cận giới hạn bão hòa dung lượng vùng lõi ($32.0$--$32.5\%$ mất gói).
+    \item Bảo toàn và tối ưu độ trễ ở tải danh định (T1, T4): Nhờ neo ngưỡng chuyển vùng vào tải nền ngoại sinh ($\text{MLU}_{\text{base}} < 0.78$) kết hợp khởi tạo Pareto hồi quy, tác tử GÉANT Finetuned bám sát tuyến ngắn nhất khi mạng thông thoáng và tránh hoàn toàn tình trạng trễ đường vòng không cần thiết. Độ trễ trung bình ở T1 đạt $15.38$ ms (nhanh hơn cả $15.49$ ms của OSPF với MLU $0.699$); ở T4 đạt $17.75$ ms với mất gói $4.40\%$ (tốt hơn $17.78$ ms của OSPF và $17.81$ ms của In-Domain).
+    \item Lợi thế vượt trội khi quá tải (T2, T3, T6): Mô hình tinh chỉnh GÉANT Finetuned cắt giảm sâu cả mất gói lẫn độ trễ hàng đợi khi lưu lượng tăng cao. Ở T3 ($+50\%$ tải), mất gói giảm hơn một nửa từ $19.55\%$ (OSPF) và $15.48\%$ (In-Domain) xuống chỉ còn $9.36\%$ (giảm $52.1\%$ so với OSPF), đồng thời độ trễ giảm từ $30.28$ ms xuống $23.48$ ms. Tương tự, ở T2 mất gói giảm còn $3.60\%$ (trễ $17.18$ ms) và ở T6 giảm từ $31.01\%$ xuống $21.85\%$ (trễ $33.63$ ms so với $43.03$ ms của OSPF).
+    \item Giảm trễ và chạm sàn mất gói tại kịch bản đứt liên kết T5: Do các luồng nền không được điều khiển bị dồn qua hành lang cổ chai sau sự cố đứt liên kết $(1, 11)$, ngưỡng mất gói tối thiểu vật lý ở T5 là $32.00\%$. Tác tử GÉANT Finetuned vẫn giữ đúng mức sàn $32.00\%$ này đồng thời rút ngắn độ trễ trung bình xuống $43.43$ ms (cải thiện $1.81$ ms so với $45.24$ ms của OSPF và $2.55$ ms so với In-Domain).
 \end{itemize}
 
 \clearpage

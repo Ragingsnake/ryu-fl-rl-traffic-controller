@@ -398,8 +398,9 @@ class NSFNETRoutingEnv(gym.Env):
                 u, v = self.managed_od_pairs[idx]
                 current_tm[u, v] *= float(self.np_random.uniform(2.0, 3.5))
 
-        # b. Compute link loads
+        # b. Compute link loads (agent routing and exogenous OSPF baseline)
         link_loads = np.zeros(self.num_edges, dtype=np.float32)
+        baseline_loads = np.zeros(self.num_edges, dtype=np.float32)
 
         # Managed OD pairs
 
@@ -412,14 +413,19 @@ class NSFNETRoutingEnv(gym.Env):
             for j in range(len(path) - 1):
                 e = (path[j], path[j + 1])
                 link_loads[self.edge_to_idx[e]] += demand
+            ospf_path = self.path_table[(u, v)][0]
+            for j in range(len(ospf_path) - 1):
+                e = (ospf_path[j], ospf_path[j + 1])
+                baseline_loads[self.edge_to_idx[e]] += demand
 
-        # Unmanaged OD pairs
+        # Unmanaged OD pairs (shared by agent and OSPF baseline)
         for u, v in self.unmanaged_od_pairs:
             path = self.unmanaged_path_table[(u, v)]
             demand = current_tm[u, v]
             for j in range(len(path) - 1):
                 e = (path[j], path[j + 1])
                 link_loads[self.edge_to_idx[e]] += demand
+                baseline_loads[self.edge_to_idx[e]] += demand
 
         # c. Compute link utilizations using actual per-edge capacity
         capacities = np.array(
@@ -427,10 +433,13 @@ class NSFNETRoutingEnv(gym.Env):
             dtype=np.float32,
         )
         self.link_utils = link_loads / capacities
+        baseline_utils = baseline_loads / capacities
         for idx, e in enumerate(self.edges):
             if e in self.disabled_links:
                 self.link_utils[idx] = 1.0
+                baseline_utils[idx] = 1.0
         self.link_utils = np.clip(self.link_utils, 0.0, MAX_UTIL_CLIP)
+        baseline_utils = np.clip(baseline_utils, 0.0, MAX_UTIL_CLIP)
 
         # d. Update history buffer
         self.history_buffer.append(self.link_utils.copy())
@@ -498,17 +507,20 @@ class NSFNETRoutingEnv(gym.Env):
         # R_t = -(1.0 * MLU_t + 0.5 * D_t^norm + 0.3 * ExcessDelay_t + 3.0 * L_t + 0.1 * Churn_t)
         # Note: excess_delay penalizes unnecessary detours during normal traffic,
         # while loss weight (3.0) strongly rewards rerouting during congestion bottlenecks.
-        active_utils = [self.link_utils[idx] for idx, e in enumerate(self.edges) if e not in self.disabled_links]
+        active_indices = [idx for idx, e in enumerate(self.edges) if e not in self.disabled_links]
+        active_utils = [self.link_utils[idx] for idx in active_indices]
         mlu = float(np.max(active_utils)) if active_utils else 1.0
+        active_base_utils = [baseline_utils[idx] for idx in active_indices]
+        baseline_mlu = float(np.max(active_base_utils)) if active_base_utils else 1.0
         excess_delay = max(0.0, avg_delay - self.base_delay) / self.base_delay if self.base_delay > 0 else 0.0
         action_churn = float(np.mean(action != self.last_action))
         self.last_action = action.copy()
         churn_penalty = self.churn_weight * action_churn
 
-        # State-dependent delay penalty derived from M/M/1 queueing knee and SLA substitution ratio
+        # State-dependent delay penalty anchored to exogenous OSPF baseline load (prevents congestion reward hacking)
         delay_weight = (
             self.calm_excess_delay_weight
-            if mlu < self.congestion_threshold
+            if baseline_mlu < self.congestion_threshold
             else self.reward_config.congested_excess_delay_weight
         )
 
