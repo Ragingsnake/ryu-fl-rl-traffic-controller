@@ -1,153 +1,406 @@
+
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(
+        encoding="utf-8",
+        errors="replace"
+    )
 
-# Ensure project root is in sys.path when executed directly
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parent.parent)
+)
 
 import numpy as np
 import pandas as pd
 import torch
 
-from fl.model import create_model, predict
+from fl.model import create_model
 
 
 def compute_metrics(y_true, y_pred):
-    # Shape: (N, H, F_in) -> reshape to (N*H, F_in)
-    y_true_flat = y_true.reshape(-1, y_true.shape[-1])
-    y_pred_flat = y_pred.reshape(-1, y_pred.shape[-1])
+    """Calculate MAE, RMSE, MAPE and R2."""
 
-    mae = np.mean(np.abs(y_true_flat - y_pred_flat), axis=0)
-    rmse = np.sqrt(np.mean((y_true_flat - y_pred_flat) ** 2, axis=0))
-    mape = np.mean(np.abs(y_true_flat - y_pred_flat) / (np.abs(y_true_flat) + 1e-6), axis=0) * 100
+    y_true = np.asarray(y_true)
+    y_pred = np.asarray(y_pred)
 
-    # R2 score manually
-    r2 = []
-    for i in range(y_true_flat.shape[1]):
-        ss_res = np.sum((y_true_flat[:, i] - y_pred_flat[:, i]) ** 2)
-        ss_tot = np.sum((y_true_flat[:, i] - np.mean(y_true_flat[:, i])) ** 2)
-        r2_val = 1 - (ss_res / (ss_tot + 1e-10))
-        r2.append(r2_val)
-    r2 = np.array(r2)
+    if y_true.shape != y_pred.shape:
+        raise ValueError(
+            f"Shape mismatch: "
+            f"y_true={y_true.shape}, "
+            f"y_pred={y_pred.shape}"
+        )
+
+    y_true_flat = y_true.reshape(
+        -1, y_true.shape[-1]
+    )
+
+    y_pred_flat = y_pred.reshape(
+        -1, y_pred.shape[-1]
+    )
+
+    mae = np.mean(
+        np.abs(y_true_flat - y_pred_flat),
+        axis=0
+    )
+
+    rmse = np.sqrt(
+        np.mean(
+            (y_true_flat - y_pred_flat) ** 2,
+            axis=0
+        )
+    )
+
+    mape = np.mean(
+        np.abs(y_true_flat - y_pred_flat)
+        / (np.abs(y_true_flat) + 1e-6),
+        axis=0
+    ) * 100
+
+    ss_res = np.sum(
+        (y_true_flat - y_pred_flat) ** 2,
+        axis=0
+    )
+
+    ss_tot = np.sum(
+        (
+            y_true_flat
+            - np.mean(y_true_flat, axis=0)
+        ) ** 2,
+        axis=0
+    )
+
+    r2 = 1 - (
+        ss_res / (ss_tot + 1e-10)
+    )
 
     return mae, rmse, mape, r2
+
+
+def evaluate_client(
+    model,
+    X_test,
+    Y_test,
+    batch_size=64
+):
+    """Run Global LSTM inference on test data."""
+
+    model.eval()
+
+    predictions = []
+
+    with torch.no_grad():
+        for i in range(0, len(X_test), batch_size):
+
+            batch_x = torch.as_tensor(
+                X_test[i:i + batch_size],
+                dtype=torch.float32
+            )
+
+            batch_pred = model(batch_x)
+
+            predictions.append(
+                batch_pred.cpu().numpy()
+            )
+
+    Y_pred = np.concatenate(
+        predictions,
+        axis=0
+    )
+
+    metrics = compute_metrics(
+        Y_test,
+        Y_pred
+    )
+
+    return metrics, Y_pred
+
+
+def save_predictions(
+    Y_pred,
+    topology,
+    client_id,
+    output_root
+):
+    """Save Global LSTM predictions into separate CSV files."""
+
+    label_names = ["TM", "U", "B", "D", "L"]
+
+    if Y_pred.shape[1] % len(label_names) != 0:
+        raise ValueError(
+            f"Output dimension {Y_pred.shape[1]} "
+            f"cannot be divided into 5 label groups."
+        )
+
+    num_od = Y_pred.shape[1] // len(label_names)
+
+    output_dir = (
+        Path(output_root)
+        / "predictions"
+        / topology.upper()
+        / f"client_{client_id}"
+    )
+
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    for i, label_name in enumerate(label_names):
+
+        start = i * num_od
+        end = (i + 1) * num_od
+
+        predicted_values = Y_pred[:, start:end]
+
+        columns = [
+            f"{label_name}_{j + 1}"
+            for j in range(num_od)
+        ]
+
+        df = pd.DataFrame(
+            predicted_values,
+            columns=columns
+        )
+
+        output_file = (
+            output_dir
+            / f"{label_name}_pred.csv"
+        )
+
+        df.to_csv(
+            output_file,
+            index=False
+        )
+
+        print(
+            f"Saved {label_name} predictions: {output_file}"
+        )
 
 
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description="Evaluate FL Prediction Model")
-    parser.add_argument(
-        "--topology", type=str, default="nsfnet", choices=["nsfnet", "geant", "abilene"], help="Network topology"
+    parser = argparse.ArgumentParser(
+        description="Evaluate Federated Learning Model"
     )
-    parser.add_argument("--model_path", type=str, default=None, help="Path to trained FL model checkpoint")
-    parser.add_argument("--results_csv", type=str, default=None, help="Path to output CSV")
+
+    parser.add_argument(
+        "--topology",
+        type=str,
+        default="GEANT",
+        choices=["GEANT", "Abilene"],
+        help="Network topology"
+    )
+
+    parser.add_argument(
+        "--model_path",
+        type=str,
+        default=None,
+        help="Path to global model checkpoint"
+    )
+
+    parser.add_argument(
+        "--results_csv",
+        type=str,
+        default=None,
+        help="Output CSV path"
+    )
+
     args = parser.parse_args()
 
-    print(f"Starting FL Prediction Evaluation on topology: {args.topology.upper()}...")
-    base_path = Path(__file__).parent.parent
-    if args.topology == "nsfnet":
-        data_dir = base_path / "data" / "preprocessed"
-    else:
-        data_dir = base_path / "data" / f"preprocessed_{args.topology}"
+    base_path = Path(__file__).resolve().parent.parent
+
+    data_dir = (
+        base_path
+        / "data"
+        / "processed_data_labeled"
+        / args.topology
+    )
 
     if args.model_path:
         model_path = Path(args.model_path)
+
+        if not model_path.is_absolute():
+            model_path = base_path / model_path
     else:
-        # Default priority: topology-specific fedadam model, then generic
-        candidate = base_path / "models" / f"fl_global_model_{args.topology}_fedadam.pt"
-        if candidate.exists():
-            model_path = candidate
-        else:
-            model_path = base_path / "models" / "fl_global_model.pt"
+        model_path = (
+            base_path
+            / "models"
+            / f"fl_global_model_{args.topology.lower()}_fedadam.pt"
+        )
 
     results_dir = base_path / "results"
-    results_dir.mkdir(parents=True, exist_ok=True)
+
+    results_dir.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     if args.results_csv:
         out_csv = Path(args.results_csv)
-    else:
-        if args.topology == "nsfnet":
-            out_csv = results_dir / "fl_prediction_metrics.csv"
-        else:
-            out_csv = results_dir / f"fl_prediction_metrics_{args.topology}.csv"
 
-    global_state_dict = None
-    if model_path.exists():
-        print(f"Loading FL model checkpoint from: {model_path}")
-        global_state_dict = torch.load(model_path, map_location="cpu")
+        if not out_csv.is_absolute():
+            out_csv = base_path / out_csv
     else:
-        print(f"Warning: {model_path} not found. Ensure the FL model is trained.")
+        out_csv = (
+            results_dir
+            / f"fl_prediction_metrics_{args.topology.lower()}.csv"
+        )
+
+    print("=" * 60)
+    print(
+        f"FL MODEL EVALUATION: {args.topology.upper()}"
+    )
+    print("=" * 60)
+
+    if not model_path.exists():
+        print(
+            f"Model checkpoint not found: {model_path}"
+        )
         return
 
-    MAX_F_IN = 24
-    if global_state_dict is not None and "lstm.weight_ih_l0" in global_state_dict:
-        MAX_F_IN = global_state_dict["lstm.weight_ih_l0"].shape[1]
+    # Load test data from client 1 to determine dimensions.
+    first_client_path = data_dir / "client_1.npz"
+
+    if not first_client_path.exists():
+        print(
+            f"Dataset not found: {first_client_path}"
+        )
+        return
+
+    with np.load(first_client_path) as data:
+        f_in = data["x_test"].shape[-1]
+        f_out = data["y_test"].shape[-1]
+
+    print(f"Input features : {f_in}")
+    print(f"Output features: {f_out}")
+
+    # Create Global LSTM with the same dimensions as training.
+    model = create_model(
+        f_in=f_in,
+        f_out=f_out
+    )
+
+    state_dict = torch.load(
+        model_path,
+        map_location="cpu"
+    )
+
+    model.load_state_dict(
+        state_dict,
+        strict=True
+    )
+
+    model.eval()
+
+    print(f"Loaded Global LSTM: {model_path}")
+
     results_list = []
 
-    for domain_id in [0, 1, 2]:
-        test_x_path = data_dir / f"domain_{domain_id}_test_X.npy"
-        test_y_path = data_dir / f"domain_{domain_id}_test_Y.npy"
+    for client_id in range(1, 4):
 
-        if not test_x_path.exists() or not test_y_path.exists():
-            print(f"Test data for domain {domain_id} not found. Skipping.")
+        client_path = (
+            data_dir
+            / f"client_{client_id}.npz"
+        )
+
+        if not client_path.exists():
+            print(
+                f"Client {client_id} dataset not found. Skipping."
+            )
             continue
 
-        X_test = np.load(test_x_path)
-        Y_test = np.load(test_y_path)
-        f_in = X_test.shape[-1]
-
-        # Try to load model with f_in
-        model = create_model(f_in=f_in)
-        padded = False
-        try:
-            model.load_state_dict(global_state_dict)
-        except RuntimeError:
-            # Dimension mismatch, use MAX_F_IN and pad
-            print(f"Shape mismatch for domain {domain_id}. Padding to MAX_F_IN={MAX_F_IN}.")
-            model = create_model(f_in=MAX_F_IN)
-            model.load_state_dict(global_state_dict)
-            padded = True
-
-        model.eval()
-
-        # Run inference in batches to avoid memory issues if data is large
-        batch_size = 64
-        preds = []
-        with torch.no_grad():
-            for i in range(0, len(X_test), batch_size):
-                batch_x = torch.tensor(X_test[i : i + batch_size], dtype=torch.float32)
-                if padded and batch_x.shape[-1] < MAX_F_IN:
-                    pad_size = MAX_F_IN - batch_x.shape[-1]
-                    batch_x = torch.nn.functional.pad(batch_x, (0, pad_size))
-
-                batch_pred = predict(model, batch_x)
-                if padded and f_in < MAX_F_IN:
-                    batch_pred = batch_pred[:, :, :f_in]
-
-                preds.append(batch_pred.numpy())
-
-        Y_pred = np.concatenate(preds, axis=0)
-
-        mae, rmse, mape, r2 = compute_metrics(Y_test, Y_pred)
-
-        print(f"\n--- Domain {domain_id} Metrics ---")
-        print(f"Aggregated MAE:  {np.mean(mae):.4f}")
-        print(f"Aggregated RMSE: {np.mean(rmse):.4f}")
-        print(f"Aggregated MAPE: {np.mean(mape):.4f}%")
-        print(f"Aggregated R2:   {np.mean(r2):.4f}")
-
-        for i in range(f_in):
-            results_list.append(
-                {"Domain": domain_id, "Link_Idx": i, "MAE": mae[i], "RMSE": rmse[i], "MAPE": mape[i], "R2": r2[i]}
+        with np.load(client_path) as data:
+            X_test = data["x_test"].astype(
+                np.float32
             )
+
+            Y_test = data["y_test"].astype(
+                np.float32
+            )
+
+        if X_test.shape[-1] != f_in:
+            raise ValueError(
+                f"Client {client_id}: "
+                f"Expected input dimension {f_in}, "
+                f"got {X_test.shape[-1]}"
+            )
+
+        if Y_test.shape[-1] != f_out:
+            raise ValueError(
+                f"Client {client_id}: "
+                f"Expected output dimension {f_out}, "
+                f"got {Y_test.shape[-1]}"
+            )
+
+        # Get metrics and predictions from Global LSTM.
+        (mae, rmse, mape, r2), Y_pred = evaluate_client(
+            model,
+            X_test,
+            Y_test
+        )
+
+        print(
+            f"\n--- Client {client_id} ---"
+        )
+
+        print(
+            f"MAE : {np.mean(mae):.6f}"
+        )
+
+        print(
+            f"RMSE: {np.mean(rmse):.6f}"
+        )
+
+        print(
+            f"MAPE: {np.mean(mape):.4f}%"
+        )
+
+        print(
+            f"R2  : {np.mean(r2):.6f}"
+        )
+
+        # Save separate prediction values from Global LSTM.
+        save_predictions(
+            Y_pred=Y_pred,
+            topology=args.topology,
+            client_id=client_id,
+            output_root=results_dir
+        )
+
+        for feature_idx in range(f_out):
+
+            results_list.append({
+                "Topology": args.topology,
+                "Client": client_id,
+                "Feature_Idx": feature_idx,
+                "MAE": mae[feature_idx],
+                "RMSE": rmse[feature_idx],
+                "MAPE": mape[feature_idx],
+                "R2": r2[feature_idx]
+            })
 
     if results_list:
         df = pd.DataFrame(results_list)
-        df.to_csv(out_csv, index=False)
-        print(f"\nResults saved to {out_csv}")
+
+        out_csv.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        df.to_csv(
+            out_csv,
+            index=False
+        )
+
+        print("\n" + "=" * 60)
+        print(f"Metrics saved to: {out_csv}")
+        print("=" * 60)
 
 
 if __name__ == "__main__":
