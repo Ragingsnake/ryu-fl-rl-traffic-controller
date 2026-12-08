@@ -218,7 +218,6 @@ def main():
     data_dir = (
         base_path
         / "data"
-        / "processed_data_labeled"
         / args.topology
     )
 

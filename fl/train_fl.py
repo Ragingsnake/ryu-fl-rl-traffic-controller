@@ -76,7 +76,7 @@ def main():
     if args.data_dir is not None:
         data_dir = Path(args.data_dir)
     else:
-        data_dir = PROJECT_ROOT / "data" / "processed_data_labeled"
+        data_dir = PROJECT_ROOT / "data"
 
     # Global model save path
     if args.model_save_path is not None:
