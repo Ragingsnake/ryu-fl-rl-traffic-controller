@@ -48,6 +48,12 @@ def main():
         "--prior_bias", type=float, default=None, help="Prior bias towards Path 0 (None = topology default)"
     )
     parser.add_argument("--fl_model_path", type=str, default=None, help="Path to FL predictor model")
+    parser.add_argument(
+        "--predicted_metrics",
+        type=str,
+        default=None,
+        help="Path to FL-exported predicted_link_metrics.csv",
+    )
     parser.add_argument("--model_save_path", type=str, default=None, help="Path to save trained RL model")
     parser.add_argument("--log_dir", type=str, default="results/logs", help="Directory for logs")
     parser.add_argument("--model_dir", type=str, default="models", help="Directory to save model")
@@ -89,6 +95,12 @@ def main():
 
     num_managed = args.num_managed_od if args.num_managed_od is not None else default_num_managed
     fl_model_path = args.fl_model_path if args.fl_model_path is not None else default_fl
+    predicted_metrics_path = (
+        args.predicted_metrics
+        if args.predicted_metrics is not None
+        else f"results/predictions/{topo.upper()}/predicted_link_metrics.csv"
+    )
+    timestamps_path = f"data/generated/{topo}_timestamps.json"
     save_path = args.model_save_path if args.model_save_path is not None else default_rl
 
     # Calibrated convergence hyperparameters:
@@ -107,6 +119,7 @@ def main():
     print(f"  Topology file:    {topo_path}")
     print(f"  TM file:          {tm_path}")
     print(f"  FL Model:         {fl_model_path} (exists: {os.path.exists(fl_model_path)})")
+    print(f"  Predicted Links:  {predicted_metrics_path} (exists: {os.path.exists(predicted_metrics_path)})")
     print(f"  Domain Data Dir:  {domain_data_dir}")
     print(f"  Managed OD pairs: {num_managed}")
     print(f"  Total Timesteps:  {args.timesteps}")
@@ -126,6 +139,8 @@ def main():
             failure_prob=failure_prob,
             domain_data_dir=domain_data_dir,
             num_managed_od=num_managed,
+            predicted_metrics_path=predicted_metrics_path if os.path.exists(predicted_metrics_path) else None,
+            timestamps_path=timestamps_path if os.path.exists(timestamps_path) else None,
         )
 
     # Use DummyVecEnv for stability across different OS/environments, or SubprocVecEnv for speed

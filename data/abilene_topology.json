@@ -1,0 +1,156 @@
+{
+  "nodes": [
+    {
+      "id": 0,
+      "label": "r0",
+      "city": "Seattle",
+      "domain": "A"
+    },
+    {
+      "id": 1,
+      "label": "r1",
+      "city": "Sunnyvale",
+      "domain": "A"
+    },
+    {
+      "id": 2,
+      "label": "r2",
+      "city": "Los Angeles",
+      "domain": "A"
+    },
+    {
+      "id": 3,
+      "label": "r3",
+      "city": "Denver",
+      "domain": "A"
+    },
+    {
+      "id": 4,
+      "label": "r4",
+      "city": "Kansas City",
+      "domain": "B"
+    },
+    {
+      "id": 5,
+      "label": "r5",
+      "city": "Houston",
+      "domain": "B"
+    },
+    {
+      "id": 6,
+      "label": "r6",
+      "city": "Chicago",
+      "domain": "B"
+    },
+    {
+      "id": 7,
+      "label": "r7",
+      "city": "Indianapolis",
+      "domain": "B"
+    },
+    {
+      "id": 8,
+      "label": "r8",
+      "city": "Atlanta",
+      "domain": "C"
+    },
+    {
+      "id": 9,
+      "label": "r9",
+      "city": "New York",
+      "domain": "C"
+    },
+    {
+      "id": 10,
+      "label": "r10",
+      "city": "Washington",
+      "domain": "C"
+    }
+  ],
+  "links": [
+    {
+      "source": 0,
+      "target": 1,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 0,
+      "target": 3,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 1,
+      "target": 2,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 1,
+      "target": 3,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 2,
+      "target": 5,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 3,
+      "target": 4,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 4,
+      "target": 5,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 4,
+      "target": 7,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 5,
+      "target": 8,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 6,
+      "target": 7,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 6,
+      "target": 9,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 7,
+      "target": 8,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 8,
+      "target": 10,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 9,
+      "target": 10,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    }
+  ]
+}

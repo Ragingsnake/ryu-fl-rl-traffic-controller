@@ -43,8 +43,18 @@ class UniversalRouterController(app_manager.RyuApp):
         
         self.host_ip_to_name = {
             f"10.0.{i}.2": f"h{i}"
-            for i in range(14)
+            for i in range(32)
         }
+        self.rl_routing_json = os.environ.get(
+            "RL_ROUTING_JSON",
+            os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "..",
+                "results",
+                "routing",
+                "geant_routing_decisions.json",
+            ),
+        )
 
         # Learned hosts: {ip: {"mac": mac, "dpid": dpid, "port": port}}
         self.hosts = {}
@@ -649,6 +659,29 @@ class UniversalRouterController(app_manager.RyuApp):
     # ============================================================
     # 5. ROUTING ALGORITHM (DIJKSTRA / CUSTOMIZABLE)
     # ============================================================
+    def _lookup_rl_path(self, src_ip, dst_ip):
+        """Return RL-selected DPID path if routing JSON exists and hops are active."""
+        if not self.rl_routing_json or not os.path.exists(self.rl_routing_json):
+            return None
+        src_host = self.host_ip_to_name.get(src_ip)
+        dst_host = self.host_ip_to_name.get(dst_ip)
+        if not src_host or not dst_host:
+            return None
+        try:
+            with open(self.rl_routing_json, encoding="utf-8") as f:
+                data = json.load(f)
+            router_ids = data.get("routes", {}).get(f"{src_host}->{dst_host}")
+            if not router_ids or len(router_ids) < 2:
+                return None
+            dpid_path = [int(r) + 1 for r in router_ids]
+            for i in range(len(dpid_path) - 1):
+                if not self.net.has_edge(dpid_path[i], dpid_path[i + 1]):
+                    return None
+            return dpid_path
+        except Exception as e:
+            self.logger.warning("[RL Routing] Failed to read %s: %s", self.rl_routing_json, e)
+            return None
+
     def install_shortest_path(self, src_ip, dst_ip, msg):
         src_info = self.hosts[src_ip]
         dst_info = self.hosts[dst_ip]
@@ -656,14 +689,17 @@ class UniversalRouterController(app_manager.RyuApp):
         src_dpid = src_info['dpid']
         dst_dpid = dst_info['dpid']
 
-        try:
-            # Compute shortest path using edge 'weight' (can be swapped with Bellman-Ford, A*, etc.)
-            path = nx.shortest_path(self.net, source=src_dpid, target=dst_dpid, weight='weight')
-        except nx.NetworkXNoPath:
-            self.logger.warning(f"[No Path] No route found from r{src_dpid-1} to r{dst_dpid-1}")
-            return
-
-        self.logger.info(f"[Route Installed] {src_ip} -> {dst_ip} | Path: {[f'r{n-1}' for n in path]}")
+        path = self._lookup_rl_path(src_ip, dst_ip)
+        if path is None:
+            try:
+                # Compute shortest path using edge 'weight' (can be swapped with Bellman-Ford, A*, etc.)
+                path = nx.shortest_path(self.net, source=src_dpid, target=dst_dpid, weight='weight')
+            except nx.NetworkXNoPath:
+                self.logger.warning(f"[No Path] No route found from r{src_dpid-1} to r{dst_dpid-1}")
+                return
+            self.logger.info(f"[Route Installed - OSPF] {src_ip} -> {dst_ip} | Path: {[f'r{n-1}' for n in path]}")
+        else:
+            self.logger.info(f"[Route Installed - RL] {src_ip} -> {dst_ip} | Path: {[f'r{n-1}' for n in path]}")
 
         # Install flow rules on each router along the computed path
         for i in range(len(path)):

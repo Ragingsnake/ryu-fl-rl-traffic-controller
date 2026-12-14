@@ -10,9 +10,12 @@ from pathlib import Path
 # Ensure project root is in sys.path when executed directly
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import re
+
 import gymnasium as gym
 import networkx as nx
 import numpy as np
+import pandas as pd
 import torch
 from gymnasium import spaces
 
@@ -106,6 +109,52 @@ class DomainPredictor:
         return pred
 
 
+class PredictedLinkMetricsProvider:
+    """Loads FL-predicted link utilizations from predicted_link_metrics.csv."""
+
+    _LINK_RE = re.compile(r"r(\d+)-r(\d+)")
+
+    def __init__(self, csv_path: str, edge_to_idx: dict[tuple[int, int], int], num_edges: int):
+        self.num_edges = num_edges
+        self.latest_vec = np.zeros(num_edges, dtype=np.float32)
+        self.by_time: dict[str, np.ndarray] = {}
+
+        if not csv_path or not os.path.exists(csv_path):
+            return
+
+        df = pd.read_csv(csv_path)
+        if "link_id" not in df.columns or "U_utilization" not in df.columns:
+            return
+
+        has_time = "time" in df.columns
+        if has_time:
+            for time_val, group in df.groupby("time", sort=False):
+                vec = self._rows_to_vec(group, edge_to_idx)
+                self.by_time[str(time_val).strip()] = vec
+                self.latest_vec = vec
+        else:
+            self.latest_vec = self._rows_to_vec(df, edge_to_idx)
+
+    def _rows_to_vec(self, df_rows: pd.DataFrame, edge_to_idx: dict[tuple[int, int], int]) -> np.ndarray:
+        vec = np.zeros(self.num_edges, dtype=np.float32)
+        for row in df_rows.itertuples(index=False):
+            m = self._LINK_RE.fullmatch(str(getattr(row, "link_id")).strip())
+            if not m:
+                continue
+            u, v = int(m.group(1)), int(m.group(2))
+            util = float(np.clip(float(getattr(row, "U_utilization")), 0.0, 1.0))
+            if (u, v) in edge_to_idx:
+                vec[edge_to_idx[(u, v)]] = util
+            if (v, u) in edge_to_idx:
+                vec[edge_to_idx[(v, u)]] = util
+        return vec
+
+    def get_utils(self, time_label: str | None = None) -> np.ndarray:
+        if time_label is not None and time_label in self.by_time:
+            return self.by_time[time_label]
+        return self.latest_vec
+
+
 class NSFNETRoutingEnv(gym.Env):
     """
     Lightweight Network Simulator (Gym Environment) for RL Traffic Engineering.
@@ -123,6 +172,8 @@ class NSFNETRoutingEnv(gym.Env):
         failure_prob: float = 0.0,
         domain_data_dir: str | None = None,
         num_managed_od: int = 20,
+        predicted_metrics_path: str | None = None,
+        timestamps_path: str | None = None,
     ):
         super().__init__()
         self.surge_prob = surge_prob
@@ -210,8 +261,17 @@ class NSFNETRoutingEnv(gym.Env):
         self.history_buffer = deque(maxlen=LOOKBACK_WINDOW)
         self.last_action = np.zeros(self.num_managed, dtype=np.int32)
 
-        # Load FL model
+        # Load FL model or pre-exported predicted_link_metrics.csv
         self.fl_model = DomainPredictor(fl_model_path, data_dir=domain_data_dir) if fl_model_path else None
+        self.predicted_metrics = (
+            PredictedLinkMetricsProvider(predicted_metrics_path, self.edge_to_idx, self.num_edges)
+            if predicted_metrics_path
+            else None
+        )
+        self.timestamps: list[str] | None = None
+        if timestamps_path and os.path.exists(timestamps_path):
+            with open(timestamps_path, encoding="utf-8") as f:
+                self.timestamps = json.load(f)
 
     def _recompute_paths(self):
         G_filtered = self.topology.copy()
@@ -287,9 +347,16 @@ class NSFNETRoutingEnv(gym.Env):
         u_t = np.clip(self.link_utils, 0.0, 1.0)
 
         # 2. Predicted utilization
-        if self.fl_model is not None:
-            hist_array = np.array(self.history_buffer, dtype=np.float32)  # (12, 42)
+        if self.fl_model is not None and self.fl_model.active:
+            hist_array = np.array(self.history_buffer, dtype=np.float32)  # (12, E)
             u_pred = self.fl_model.predict(hist_array, self.num_edges)
+        elif self.predicted_metrics is not None:
+            t_label = (
+                self.timestamps[self.time_index]
+                if self.timestamps and 0 <= self.time_index < len(self.timestamps)
+                else None
+            )
+            u_pred = self.predicted_metrics.get_utils(t_label)
         else:
             u_pred = np.zeros(self.num_edges, dtype=np.float32)
 
