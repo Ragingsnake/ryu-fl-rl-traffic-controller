@@ -343,7 +343,18 @@ def export_link_predictions(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = create_model(f_in=f_in, f_out=f_out).to(device)
     state_dict = torch.load(model_path, map_location=device, weights_only=True)
-    model.load_state_dict(state_dict, strict=True)
+    # model.load_state_dict(state_dict, strict=True)
+    print("\n========== CHECKPOINT INFO ==========")
+
+    for key, value in state_dict.items():
+        print(key, tuple(value.shape))
+
+    print("\n========== CURRENT MODEL INFO ==========")
+
+    for key, value in model.state_dict().items():
+        print(key, tuple(value.shape))
+
+    print("======================================")
     model.eval()
 
     sample_count = client_arrays[1][0].shape[0]
