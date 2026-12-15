@@ -18,6 +18,14 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
+from fl.data_utils import resolve_dataset_dir
+
+CLIENT_RANGES = {
+    "GEANT": {1: (1, 7), 2: (8, 15), 3: (16, 23)},
+    "ABILENE": {1: (1, 4), 2: (5, 8), 3: (9, 12)},
+    "NSFNET": {1: (1, 5), 2: (6, 10), 3: (11, 14)},
+}
+
 TOPOLOGY_FILES = {
     "GEANT": PROJECT_ROOT / "topology" / "geant_topology.py",
     "ABILENE": PROJECT_ROOT / "topology" / "abilene_topology.py",
@@ -220,21 +228,14 @@ def build_tm_from_od_state(
     return tm, times, scale_factor
 
 
-def build_tm_from_wide_od_csv(
-    wide_csv: Path,
+def _calibrate_tm_to_capacity(
+    tm: np.ndarray,
     routers: dict[int, str],
     links: list[tuple[int, int]],
-    capacity_mbps: float = 100.0,
-    target_peak_util: float = 0.85,
-    max_timesteps: int | None = None,
-) -> tuple[np.ndarray, list[str], float]:
-    """Load wide OD CSV (time, OD_1-1..OD_N-N) into a calibrated (T, N, N) TM array in Mbps."""
-    df = pd.read_csv(wide_csv, nrows=max_timesteps)
-    times = df["time"].astype(str).str.strip().tolist()
+    capacity_mbps: float,
+    target_peak_util: float,
+) -> tuple[np.ndarray, float]:
     num_routers = len(routers)
-    od_cols = [f"OD_{i}-{j}" for i in range(1, num_routers + 1) for j in range(1, num_routers + 1)]
-    raw_vals = df[od_cols].apply(pd.to_numeric, errors="coerce").fillna(0.0).clip(lower=0.0).to_numpy(dtype=np.float32)
-    tm = raw_vals.reshape(len(df), num_routers, num_routers)
     for r in range(num_routers):
         tm[:, r, r] = 0.0
 
@@ -248,7 +249,7 @@ def build_tm_from_wide_od_csv(
         (u, v): [(all_sp[u][v][k], all_sp[u][v][k + 1]) for k in range(len(all_sp[u][v]) - 1)]
         for u in range(num_routers)
         for v in range(num_routers)
-        if u != v
+        if u != v and v in all_sp.get(u, {})
     }
 
     sample_step = max(1, len(tm) // 200)
@@ -265,8 +266,110 @@ def build_tm_from_wide_od_csv(
 
     ref_peak = float(np.percentile(sampled_max_loads, 95)) if sampled_max_loads else 1.0
     scale_factor = 1.0 if ref_peak <= 1e-8 else (target_peak_util * capacity_mbps) / ref_peak
-    tm = (tm * scale_factor).astype(np.float32)
+    return (tm * scale_factor).astype(np.float32), scale_factor
+
+
+def _collapse_od_grid_to_routers(od_grid: np.ndarray, num_routers: int) -> np.ndarray:
+    """Map (T, M, M) OD grid onto (T, num_routers, num_routers), collapsing extra PoPs onto router 1."""
+    num_od_nodes = od_grid.shape[1]
+    if num_od_nodes == num_routers:
+        return od_grid.astype(np.float32)
+
+    tm = np.zeros((od_grid.shape[0], num_routers, num_routers), dtype=np.float32)
+    fallback_r = 1 if num_routers > 1 else 0
+    for s in range(num_od_nodes):
+        rs = s if s < num_routers else fallback_r
+        for d in range(num_od_nodes):
+            rd = d if d < num_routers else fallback_r
+            if rs != rd:
+                tm[:, rs, rd] += od_grid[:, s, d]
+    return tm
+
+
+def build_tm_from_wide_od_csv(
+    wide_csv: Path,
+    routers: dict[int, str],
+    links: list[tuple[int, int]],
+    capacity_mbps: float = 100.0,
+    target_peak_util: float = 0.85,
+    max_timesteps: int | None = None,
+) -> tuple[np.ndarray, list[str], float]:
+    """Load wide OD CSV (time, OD_1-1..OD_M-M) into a calibrated (T, N, N) TM array in Mbps."""
+    df = pd.read_csv(wide_csv, nrows=max_timesteps)
+    times = df["time"].astype(str).str.strip().tolist()
+    od_cols_present = [c for c in df.columns if c.startswith("OD_")]
+    num_od_nodes = int(round(np.sqrt(len(od_cols_present))))
+    ordered_cols = [f"OD_{i}-{j}" for i in range(1, num_od_nodes + 1) for j in range(1, num_od_nodes + 1)]
+    raw_vals = df[ordered_cols].apply(pd.to_numeric, errors="coerce").fillna(0.0).clip(lower=0.0).to_numpy(dtype=np.float32)
+    od_grid = raw_vals.reshape(len(df), num_od_nodes, num_od_nodes)
+    tm = _collapse_od_grid_to_routers(od_grid, len(routers))
+    tm, scale_factor = _calibrate_tm_to_capacity(tm, routers, links, capacity_mbps, target_peak_util)
     print(f"[RL Data] Built TM from wide CSV {wide_csv.name}: shape={tm.shape}, scale={scale_factor:.6g}")
+    return tm, times, scale_factor
+
+
+def build_tm_from_fl_client_npz(
+    topology_name: str,
+    routers: dict[int, str],
+    links: list[tuple[int, int]],
+    data_root: Path | None = None,
+    capacity_mbps: float = 100.0,
+    target_peak_util: float = 0.85,
+    max_timesteps: int | None = None,
+) -> tuple[np.ndarray, list[str], float]:
+    """
+    Fallback when external Dataset/*.csv is absent (e.g. on a VM with only repo data/<TOPO>/client_*.npz):
+    reconstruct chronological OD traffic matrices directly from the 3 FL client NPZ archives.
+    """
+    topo_key = topology_name.upper()
+    topo_dir = resolve_dataset_dir(data_root or (PROJECT_ROOT / "data"), topo_key)
+    ranges = CLIENT_RANGES[topo_key]
+
+    merged_flat: np.ndarray | None = None
+    times: list[str] = []
+    num_od_nodes = 0
+
+    for cid in (1, 2, 3):
+        npz_path = topo_dir / f"client_{cid}.npz"
+        if not npz_path.exists():
+            raise FileNotFoundError(f"FL client archive not found: {npz_path}")
+        with np.load(npz_path) as z:
+            x_train = z["x_train"].astype(np.float32)
+            num_od = x_train.shape[-1]
+            num_od_nodes = int(round(np.sqrt(num_od)))
+            y_train_tm = z["y_train"][:, :num_od].astype(np.float32)
+            y_val_tm = z["y_val"][:, :num_od].astype(np.float32)
+            y_test_tm = z["y_test"][:, :num_od].astype(np.float32)
+
+        client_seq = np.concatenate([x_train[0], y_train_tm, y_val_tm, y_test_tm], axis=0)
+        client_seq = np.clip(client_seq, 0.0, 1.0)
+
+        if merged_flat is None:
+            merged_flat = np.zeros_like(client_seq)
+            times = (
+                [f"warmup_{i}" for i in range(len(x_train[0]))]
+                + [f"train_{i}" for i in range(len(y_train_tm))]
+                + [f"val_{i}" for i in range(len(y_val_tm))]
+                + [f"test_{i}" for i in range(len(y_test_tm))]
+            )
+
+        s_node, e_node = ranges[cid]
+        s_idx = (s_node - 1) * num_od_nodes
+        e_idx = e_node * num_od_nodes
+        merged_flat[:, s_idx:e_idx] = client_seq[:, s_idx:e_idx]
+
+    assert merged_flat is not None
+    if max_timesteps is not None:
+        merged_flat = merged_flat[:max_timesteps]
+        times = times[:max_timesteps]
+
+    od_grid = merged_flat.reshape(len(merged_flat), num_od_nodes, num_od_nodes)
+    tm = _collapse_od_grid_to_routers(od_grid, len(routers))
+    tm, scale_factor = _calibrate_tm_to_capacity(tm, routers, links, capacity_mbps, target_peak_util)
+    print(
+        f"[RL Data] Built TM from repo FL archives ({topo_dir}): "
+        f"shape={tm.shape}, scale={scale_factor:.6g}"
+    )
     return tm, times, scale_factor
 
 
@@ -309,16 +412,24 @@ def prepare_topology_data(
             from fl.prepare_nsfnet_data import generate_nsfnet_datasets
 
             generate_nsfnet_datasets(capacity_mbps=capacity_mbps)
-        if not wide_csv.exists():
-            raise FileNotFoundError(f"Neither {csv_path} nor {wide_csv} exists for {topo_key}")
-        tm, times, _ = build_tm_from_wide_od_csv(
-            wide_csv=wide_csv,
-            routers=routers,
-            links=links,
-            capacity_mbps=capacity_mbps,
-            target_peak_util=target_peak_util,
-            max_timesteps=max_timesteps,
-        )
+        if wide_csv.exists():
+            tm, times, _ = build_tm_from_wide_od_csv(
+                wide_csv=wide_csv,
+                routers=routers,
+                links=links,
+                capacity_mbps=capacity_mbps,
+                target_peak_util=target_peak_util,
+                max_timesteps=max_timesteps,
+            )
+        else:
+            tm, times, _ = build_tm_from_fl_client_npz(
+                topology_name=topo_key,
+                routers=routers,
+                links=links,
+                capacity_mbps=capacity_mbps,
+                target_peak_util=target_peak_util,
+                max_timesteps=max_timesteps,
+            )
 
     tm_npy_path.parent.mkdir(parents=True, exist_ok=True)
     np.save(tm_npy_path, tm)

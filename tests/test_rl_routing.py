@@ -9,6 +9,7 @@ from stable_baselines3 import PPO
 
 from rl.env import NetworkRoutingEnv
 from rl.predict_routes import predict_routes
+from rl.prepare_rl_data import build_tm_from_fl_client_npz, load_topology_from_py
 
 
 def test_env_uses_predicted_link_metrics_csv(tmp_path: Path):
@@ -112,3 +113,37 @@ def test_predict_routes_exports_csv_and_json(tmp_path: Path):
     payload = json.loads(json_out.read_text(encoding="utf-8"))
     assert len(payload["routes"]) == 12
     assert "h0->h3" in payload["routes"]
+
+
+def test_build_tm_from_fl_client_npz_fallback(tmp_path: Path):
+    """Verify RL TM generation works on VMs that only have data/<TOPO>/client_*.npz without Dataset/*.csv."""
+    abilene_dir = tmp_path / "data" / "Abilene"
+    abilene_dir.mkdir(parents=True)
+    rng = np.random.default_rng(11)
+
+    for cid in (1, 2, 3):
+        np.savez(
+            abilene_dir / f"client_{cid}.npz",
+            x_train=rng.random((20, 12, 144), dtype=np.float32),
+            y_train=rng.random((20, 720), dtype=np.float32),
+            x_val=rng.random((5, 12, 144), dtype=np.float32),
+            y_val=rng.random((5, 720), dtype=np.float32),
+            x_test=rng.random((6, 12, 144), dtype=np.float32),
+            y_test=rng.random((6, 720), dtype=np.float32),
+        )
+
+    routers, links = load_topology_from_py("abilene")
+    tm, times, scale = build_tm_from_fl_client_npz(
+        topology_name="abilene",
+        routers=routers,
+        links=links,
+        data_root=tmp_path / "data",
+        capacity_mbps=100.0,
+    )
+
+    assert tm.shape == (12 + 20 + 5 + 6, 11, 11)
+    assert len(times) == 43
+    assert times[-1] == "test_5"
+    assert scale > 0.0
+    assert np.all(np.diagonal(tm, axis1=1, axis2=2) == 0.0)
+
