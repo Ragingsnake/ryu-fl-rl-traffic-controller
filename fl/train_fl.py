@@ -22,6 +22,7 @@ import torch
 from fl.client import TrafficClient, load_data
 from fl.model import create_model
 from fl.server import build_strategy
+from dashboard.state_writer import ensure_dashboard_running, record_fl_round
 
 
 def main():
@@ -67,6 +68,25 @@ def main():
         help="Path to save global model"
     )
 
+    parser.add_argument(
+        "--dashboard_port",
+        type=int,
+        default=8050,
+        help="Port for realtime network dashboard (default: 8050)"
+    )
+
+    parser.add_argument(
+        "--no_dashboard",
+        action="store_true",
+        help="Disable auto-starting the realtime web dashboard"
+    )
+
+    parser.add_argument(
+        "--no_browser",
+        action="store_true",
+        help="Do not auto-open browser window when starting dashboard"
+    )
+
     args = parser.parse_args()
 
     # Number of FL clients
@@ -102,6 +122,21 @@ def main():
     print(f"Number of rounds: {args.rounds}")
     print(f"Data directory: {data_dir}")
     print(f"Model save path: {model_save_path}")
+
+    # Publish initial FL state and auto-launch Realtime Dashboard right at FL training start
+    record_fl_round(
+        topology=args.topology,
+        strategy=args.strategy,
+        current_round=0,
+        total_rounds=args.rounds,
+        reset_history=True,
+    )
+    if not args.no_dashboard:
+        ensure_dashboard_running(
+            port=args.dashboard_port,
+            open_browser=not args.no_browser,
+            topology=args.topology,
+        )
 
     # Load Client 1 to determine feature dimension
     _, _, F_in, F_out = load_data(
@@ -157,7 +192,8 @@ def main():
         model_save_path=str(model_save_path),
         f_in=F_in,
         f_out=F_out,
-        strategy_type=args.strategy
+        strategy_type=args.strategy,
+        topology=args.topology,
     )
 
     # Start Flower simulation
@@ -374,6 +410,15 @@ def run_local_fl(
             eval_losses.append(loss)
 
         avg_loss = float(np.mean(eval_losses))
+
+        record_fl_round(
+            topology=dataset_name.lower(),
+            strategy=strategy_type,
+            current_round=r,
+            total_rounds=rounds,
+            mean_val_loss=avg_loss,
+            client_losses=eval_losses,
+        )
 
         print(
             f"Round {r}/{rounds} "

@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SDN + FL + RL Realtime Network Dashboard</title>
+  <style>
+    :root {
+      --bg-base: #070b14;
+      --bg-panel: #0f172a;
+      --bg-panel-alt: #131e36;
+      --bg-hover: #1e293b;
+      --border: #1e2d4a;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #ef4444;
+      --violet: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #0f1c36 0%, var(--bg-base) 55%);
+      color: var(--text-main);
+      min-height: 100vh;
+      padding: 14px 18px 28px;
+      line-height: 1.4;
+    }
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .live-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulse 1.6s infinite;
+    }
+    .live-dot.paused { background: var(--amber); box-shadow: none; animation: none; }
+    .live-dot.error { background: var(--rose); box-shadow: 0 0 10px var(--rose); animation: none; }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.28); opacity: 0.55; }
+    }
+    .brand h1 {
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .brand .sub {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+    }
+    .ctrl-group label { color: var(--text-muted); font-weight: 600; }
+    select, input[type="text"], button {
+      background: var(--bg-panel-alt);
+      color: var(--text-main);
+      border: 1px solid #283a5e;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 0.78rem;
+      outline: none;
+    }
+    select:focus, input[type="text"]:focus { border-color: var(--accent); }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: #1e335c; border-color: var(--accent); }
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: var(--cyan);
+    }
+
+    /* Pipeline Banner & Stepper */
+    .pipeline-bar {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 16px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pipeline-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .status-msg {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .badge-cyan { background: rgba(34, 211, 238, 0.16); color: var(--cyan); border: 1px solid rgba(34, 211, 238, 0.4); }
+    .badge-green { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-amber { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-rose { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .badge-violet { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
+
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .step-pill {
+      text-align: center;
+      padding: 5px 8px;
+      border-radius: 7px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: #0a1020;
+      color: var(--text-muted);
+      border: 1px solid #18233c;
+      transition: all 0.25s;
+    }
+    .step-pill.done {
+      background: rgba(16, 185, 129, 0.12);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+    .step-pill.current {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+      border-color: var(--accent);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.2);
+    }
+    .progress-track {
+      height: 5px;
+      background: #090f1d;
+      border-radius: 999px;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--emerald));
+      width: 0%;
+      transition: width 0.35s ease;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .kpi-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .kpi-title {
+      font-size: 0.73rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+    .kpi-value {
+      font-size: 1.42rem;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+    }
+    .kpi-sub {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    /* Main Split Layout */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 1120px) {
+      .main-grid { grid-template-columns: 1fr; }
+      .stepper { grid-template-columns: repeat(2, 1fr); }
+    }
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid #182540;
+      padding-bottom: 8px;
+    }
+    .panel-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.73rem;
+      color: var(--text-muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 4px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+    /* Topology SVG */
+    .topo-wrap {
+      position: relative;
+      width: 100%;
+      height: 455px;
+      background: radial-gradient(circle at center, #0d1629 0%, #070c17 100%);
+      border: 1px solid #17233d;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    svg#topoSvg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .flow-anim {
+      stroke-dasharray: 7 7;
+      animation: dashFlow 1.1s linear infinite;
+    }
+    .route-highlight {
+      stroke-dasharray: 10 6;
+      animation: dashFlow 0.7s linear infinite;
+    }
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -28; }
+    }
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(7, 11, 20, 0.95);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 0.75rem;
+      color: var(--text-main);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+      z-index: 20;
+      display: none;
+      min-width: 195px;
+    }
+    .tooltip .tt-head {
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 4px;
+      border-bottom: 1px solid #1e2d4a;
+      padding-bottom: 3px;
+    }
+    .tooltip .tt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 2px 0;
+    }
+
+    /* Charts Column */
+    .charts-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .canvas-box {
+      width: 100%;
+      height: 195px;
+      background: #090f1d;
+      border: 1px solid #16223b;
+      border-radius: 8px;
+      position: relative;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Bottom Tables */
+    .tables-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 1120px) {
+      .tables-grid { grid-template-columns: 1fr; }
+    }
+    .table-scroll {
+      max-height: 330px;
+      overflow: auto;
+      border: 1px solid #16223b;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.77rem;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #111c33;
+      color: var(--text-muted);
+      text-align: left;
+      padding: 7px 9px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+      z-index: 2;
+      white-space: nowrap;
+    }
+    tbody tr {
+      border-bottom: 1px solid #131f38;
+      transition: background 0.12s;
+    }
+    tbody tr:hover { background: var(--bg-hover); }
+    tbody tr.clickable { cursor: pointer; }
+    tbody tr.selected-route {
+      background: rgba(34, 211, 238, 0.16) !important;
+      outline: 1px solid var(--cyan);
+    }
+    td {
+      padding: 6px 9px;
+      white-space: nowrap;
+    }
+    .util-cell {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .mini-bar {
+      width: 54px;
+      height: 6px;
+      background: #090f1d;
+      border-radius: 99px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .mini-fill { height: 100%; border-radius: 99px; }
+    .mono { font-family: 'Cascadia Code', Consolas, monospace; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div id="liveDot" class="live-dot" title="Realtime Connection"></div>
+      <div>
+        <h1>SDN + Federated Learning + RL Realtime Network Monitor</h1>
+        <div class="sub">
+          <span id="serverClock">Đang kết nối...</span> &bull;
+          Topology: <strong id="activeTopoLabel" style="color:var(--cyan)">-</strong> &bull;
+          Nguồn dữ liệu: <strong id="activeSourceLabel" style="color:#34d399">-</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl-group">
+        <label for="topoSelect">Topology:</label>
+        <select id="topoSelect">
+          <option value="auto">Auto (Theo Pipeline)</option>
+          <option value="abilene">Abilene (11 Routers)</option>
+          <option value="nsfnet">NSFNET (14 Routers)</option>
+          <option value="geant">GEANT (23 Routers)</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label for="sourceSelect">Nguồn Link:</label>
+        <select id="sourceSelect">
+          <option value="auto">Auto (Realtime)</option>
+          <option value="fl">FL Dự đoán (Predicted)</option>
+          <option value="rl">RL Đã áp dụng (Applied)</option>
+          <option value="sdn">Ryu SDN Telemetry</option>
+        </select>
+      </div>
+      <button id="pauseBtn" type="button">Tạm dừng (1.5s)</button>
+    </div>
+  </header>
+
+  <!-- PIPELINE STATUS & STEPPER -->
+  <section class="pipeline-bar">
+    <div class="pipeline-top">
+      <div class="status-msg">
+        <span id="stageBadge" class="badge badge-cyan">INIT</span>
+        <span id="statusMessage">Đang tải trạng thái mạng realtime...</span>
+      </div>
+      <div id="clearRouteWrap" style="display:none;">
+        <button id="clearRouteBtn" class="active" type="button">Bỏ chọn luồng định tuyến trên bản đồ</button>
+      </div>
+    </div>
+    <div id="progressTrack" class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+    <div class="stepper">
+      <div id="st1" class="step-pill">1. FL Client/Server Train</div>
+      <div id="st2" class="step-pill">2. FL Link Prediction (10 cột)</div>
+      <div id="st3" class="step-pill">3. RL PPO Agent Train</div>
+      <div id="st4" class="step-pill">4. RL Routing &amp; Apply Topo</div>
+      <div id="st5" class="step-pill">5. Ryu SDN Live Traffic</div>
+    </div>
+  </section>
+
+  <!-- KPI ROW -->
+  <section class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-title">Max Link Utilization (MLU)</div>
+      <div id="kpiMlu" class="kpi-value" style="color:var(--emerald)">0.00%</div>
+      <div class="kpi-sub">
+        <span>Nghẽn nhất: <strong id="kpiBottleneck" class="mono">-</strong></span>
+        <span id="kpiLinkHealth">-</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-title">Độ trễ Trung bình (D_delay)</div>
+      <div id="kpiDelay" class="kpi-value" style="color:var(--accent)">0.00 ms</div>
+      <div class="kpi-sub">
+        <span>Max link: <strong id="kpiMaxDelay">0.0 ms</strong></span>
+        <span>Mean U: <strong id="kpiMeanUtil">0.0%</strong></span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-title">Mất gói Trung bình (L_loss)</div>
+      <div id="kpiLoss" class="kpi-value" style="color:#34d399">0.000%</div>
+      <div class="kpi-sub">
+        <span id="kpiCongestedTxt">0 liên kết quá tải (&ge;80%)</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-title">Tổng Tải / Băng thông Trống</div>
+      <div id="kpiLoad" class="kpi-value">0.0 Mbps</div>
+      <div class="kpi-sub">
+        <span>TB B_avail: <strong id="kpiAvail" style="color:#34d399">100.0 Mbps</strong></span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-title">Tiến độ Huấn luyện FL</div>
+      <div id="kpiFlMain" class="kpi-value" style="color:var(--cyan)">Chờ dữ liệu</div>
+      <div class="kpi-sub">
+        <span id="kpiFlSub">Val Loss: -</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-title">Hiệu quả Định tuyến RL (PPO)</div>
+      <div id="kpiRlMain" class="kpi-value" style="color:var(--violet)">-</div>
+      <div class="kpi-sub">
+        <span id="kpiRlSub">OSPF vs RL: -</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN TOPOLOGY + LIVE CHARTS -->
+  <section class="main-grid">
+    <!-- Interactive Topology Graph -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          Bản đồ Trạng thái Mạng Realtime
+          <span id="topoMetaBadge" class="badge badge-cyan">0 Routers • 0 Links</span>
+        </div>
+        <div class="legend">
+          <span><i class="dot" style="background:#10b981"></i> &lt;50% (Tốt)</span>
+          <span><i class="dot" style="background:#f59e0b"></i> 50–80% (Cảnh báo)</span>
+          <span><i class="dot" style="background:#ef4444"></i> &ge;80% (Nghẽn)</span>
+          <span><i class="dot" style="background:#22d3ee"></i> Đường đi RL đang chọn</span>
+        </div>
+      </div>
+
+      <div class="topo-wrap" id="topoContainer">
+        <svg id="topoSvg" viewBox="0 0 900 450" preserveAspectRatio="xMidYMid meet"></svg>
+        <div id="topoTooltip" class="tooltip"></div>
+      </div>
+    </div>
+
+    <!-- Live FL & RL/SDN Charts -->
+    <div class="charts-col">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            Federated Learning Convergence (Realtime Rounds)
+          </div>
+          <span id="flStrategyBadge" class="badge badge-cyan">FEDADAM</span>
+        </div>
+        <div class="canvas-box">
+          <canvas id="flCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">RL PPO &amp; Ryu SDN Telemetry</div>
+          <div style="display:flex; gap:5px;">
+            <button type="button" class="chart-tab active" data-tab="rl_reward">RL Reward &amp; MLU</button>
+            <button type="button" class="chart-tab" data-tab="rl_qos">RL Delay &amp; Loss</button>
+            <button type="button" class="chart-tab" data-tab="sdn">Ryu SDN</button>
+          </div>
+        </div>
+        <div class="canvas-box">
+          <canvas id="rlCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BOTTOM TABLES -->
+  <section class="tables-grid">
+    <!-- Link Metrics Table -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          Thông số Liên kết Mạng Hiện tại (U, B, D, L)
+          <span id="linkTimeBadge" class="badge badge-green">-</span>
+        </div>
+        <input id="linkSearch" type="text" placeholder="Lọc link (vd: r0-r1, h3)..." />
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Link</th>
+              <th>Hosts</th>
+              <th>Load (Mbps)</th>
+              <th>Cap</th>
+              <th>U_utilization</th>
+              <th>B_avail (Mbps)</th>
+              <th>D_delay (ms)</th>
+              <th>L_loss (%)</th>
+              <th>RL Flows</th>
+            </tr>
+          </thead>
+          <tbody id="linksTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- RL Host-to-Host Routing Table -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          Quyết định Định tuyến RL (Click dòng để xem đường đi)
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <select id="routeFilter">
+            <option value="all">Tất cả luồng</option>
+            <option value="rerouted">Chỉ luồng RL đổi đường</option>
+          </select>
+          <input id="routeSearch" type="text" placeholder="Tìm h0->h9..." style="width:115px;" />
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th> cặp Host</th>
+              <th>Demand</th>
+              <th>Hops</th>
+              <th>Đường đi Router (Path)</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="routesTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      const urlParams = new URLSearchParams(window.location.search);
+      const initTopo = urlParams.get('topology');
+
+      const topoSelect = document.getElementById('topoSelect');
+      const sourceSelect = document.getElementById('sourceSelect');
+      const pauseBtn = document.getElementById('pauseBtn');
+      const liveDot = document.getElementById('liveDot');
+      const topoSvg = document.getElementById('topoSvg');
+      const tooltip = document.getElementById('topoTooltip');
+      const topoContainer = document.getElementById('topoContainer');
+
+      if (initTopo && ['abilene', 'nsfnet', 'geant'].includes(initTopo.toLowerCase())) {
+        topoSelect.value = initTopo.toLowerCase();
+      }
+
+      let isPaused = false;
+      let latestData = null;
+      let selectedRoute = null; // { key: "h0->h9", nodes: [0, 3, 9], src_host: "h0", dst_host: "h9" }
+      let activeChartTab = 'rl_reward';
+
+      const SOURCE_LABELS = {
+        sdn_live: 'Ryu SDN Live (Realtime)',
+        sdn_recorded: 'Ryu SDN Telemetry (Log)',
+        rl_applied: 'RL Applied Topology',
+        fl_predicted: 'FL Predicted Link State',
+        topology_idle: 'Khởi tạo Topology (100 Mbps)'
+      };
+
+      function utilColor(u) {
+        if (u >= 0.8) return '#ef4444';
+        if (u >= 0.5) return '#f59e0b';
+        if (u > 0.001) return '#10b981';
+        return '#475569';
+      }
+
+      pauseBtn.addEventListener('click', () => {
+        isPaused = !isPaused;
+        pauseBtn.textContent = isPaused ? 'Tiếp tục Realtime' : 'Tạm dừng (1.5s)';
+        pauseBtn.classList.toggle('active', isPaused);
+        liveDot.classList.toggle('paused', isPaused);
+        if (!isPaused) fetchState();
+      });
+
+      topoSelect.addEventListener('change', () => {
+        selectedRoute = null;
+        document.getElementById('clearRouteWrap').style.display = 'none';
+        fetchState();
+      });
+      sourceSelect.addEventListener('change', () => fetchState());
+
+      document.getElementById('clearRouteBtn').addEventListener('click', () => {
+        selectedRoute = null;
+        document.getElementById('clearRouteWrap').style.display = 'none';
+        if (latestData) {
+          renderTopology(latestData);
+          renderRoutesTable(latestData);
+        }
+      });
+
+      document.getElementById('linkSearch').addEventListener('input', () => {
+        if (latestData) renderLinksTable(latestData);
+      });
+      document.getElementById('routeSearch').addEventListener('input', () => {
+        if (latestData) renderRoutesTable(latestData);
+      });
+      document.getElementById('routeFilter').addEventListener('change', () => {
+        if (latestData) renderRoutesTable(latestData);
+      });
+
+      document.querySelectorAll('.chart-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.chart-tab').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeChartTab = btn.dataset.tab;
+          if (latestData) renderRlOrSdnChart(latestData);
+        });
+      });
+
+      async function fetchState() {
+        if (isPaused) return;
+        const t = encodeURIComponent(topoSelect.value);
+        const s = encodeURIComponent(sourceSelect.value);
+        try {
+          const resp = await fetch(`/api/state?topology=${t}&source=${s}`, { cache: 'no-store' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          latestData = data;
+          liveDot.classList.remove('error');
+          updateDashboard(data);
+        } catch (err) {
+          liveDot.classList.add('error');
+          document.getElementById('serverClock').textContent = 'Mất kết nối tới server...';
+        }
+      }
+
+      function updateStepper(stage) {
+        const map = {
+          IDLE: 0,
+          FL_INIT: 1,
+          FL_TRAINING: 1,
+          FL_COMPLETED: 1,
+          FL_EVALUATING: 1,
+          FL_LINK_EXPORT: 2,
+          RL_DATA_PREP: 3,
+          RL_TRAINING: 3,
+          RL_ROUTING: 4,
+          TOPO_APPLIED: 4,
+          COMPLETED: 4,
+          SDN_LIVE: 5
+        };
+        const idx = map[stage] ?? 0;
+        for (let i = 1; i <= 5; i++) {
+          const el = document.getElementById(`st${i}`);
+          el.classList.remove('done', 'current');
+          if (stage === 'COMPLETED' && i <= 4) {
+            el.classList.add('done');
+          } else if (i < idx) {
+            el.classList.add('done');
+          } else if (i === idx) {
+            el.classList.add('current');
+          }
+        }
+      }
+
+      function updateDashboard(data) {
+        document.getElementById('serverClock').textContent = `Cập nhật: ${data.server_time}`;
+        document.getElementById('activeTopoLabel').textContent = (data.topology || '-').toUpperCase();
+        document.getElementById('activeSourceLabel').textContent = SOURCE_LABELS[data.active_source] || data.active_source;
+
+        const stageBadge = document.getElementById('stageBadge');
+        stageBadge.textContent = data.stage || 'IDLE';
+        document.getElementById('statusMessage').textContent = data.status_message || '';
+        updateStepper(data.stage);
+
+        // Progress bar during active FL or RL training
+        const track = document.getElementById('progressTrack');
+        const fill = document.getElementById('progressFill');
+        const flLive = (data.fl && data.fl.live) || {};
+        const rlLive = (data.rl && data.rl.live) || {};
+        if (data.stage === 'FL_TRAINING' && flLive.total_rounds > 0) {
+          track.style.display = 'block';
+          fill.style.width = `${Math.min(100, ((flLive.round || 0) / flLive.total_rounds) * 100)}%`;
+        } else if (data.stage === 'RL_TRAINING' && rlLive.total_steps > 0) {
+          track.style.display = 'block';
+          fill.style.width = `${Math.min(100, ((rlLive.step || 0) / rlLive.total_steps) * 100)}%`;
+        } else {
+          track.style.display = 'none';
+        }
+
+        // KPIs
+        const k = data.network.kpis;
+        const mluEl = document.getElementById('kpiMlu');
+        mluEl.textContent = `${k.mlu_pct.toFixed(2)}%`;
+        mluEl.style.color = utilColor(k.mlu);
+        document.getElementById('kpiBottleneck').textContent = k.bottleneck_link;
+        document.getElementById('kpiLinkHealth').textContent =
+          `${k.healthy_links_count} tốt / ${k.warning_links_count} vừa / ${k.congested_links_count} nghẽn`;
+
+        document.getElementById('kpiDelay').textContent = `${k.avg_delay_ms.toFixed(2)} ms`;
+        document.getElementById('kpiMaxDelay').textContent = `${k.max_delay_ms.toFixed(1)} ms`;
+        document.getElementById('kpiMeanUtil').textContent = `${k.mean_utilization_pct.toFixed(1)}%`;
+
+        const lossEl = document.getElementById('kpiLoss');
+        lossEl.textContent = `${k.avg_packet_loss_pct.toFixed(3)}%`;
+        lossEl.style.color = k.avg_packet_loss_pct > 0.1 ? '#ef4444' : '#34d399';
+        document.getElementById('kpiCongestedTxt').textContent =
+          `${k.congested_links_count} liên kết quá tải (>= 80%)`;
+
+        document.getElementById('kpiLoad').textContent = `${k.total_load_mbps.toFixed(1)} Mbps`;
+        document.getElementById('kpiAvail').textContent = `${k.mean_available_mbps.toFixed(1)} Mbps`;
+
+        // FL KPI
+        if (flLive.total_rounds) {
+          document.getElementById('kpiFlMain').textContent = `Round ${flLive.round || 0}/${flLive.total_rounds}`;
+          const lossStr = flLive.mean_val_loss != null ? Number(flLive.mean_val_loss).toFixed(6) : 'đang train...';
+          document.getElementById('kpiFlSub').textContent = `${flLive.strategy || 'FEDADAM'} • Loss: ${lossStr}`;
+          document.getElementById('flStrategyBadge').textContent = flLive.strategy || 'FEDADAM';
+        } else if (data.fl && data.fl.evaluation) {
+          const ev = data.fl.evaluation;
+          document.getElementById('kpiFlMain').textContent = `R² = ${ev.mean_r2.toFixed(3)}`;
+          document.getElementById('kpiFlSub').textContent = `RMSE: ${ev.mean_rmse.toFixed(4)} (${ev.num_od_evaluated} OD)`;
+        } else {
+          document.getElementById('kpiFlMain').textContent = 'Sẵn sàng';
+          document.getElementById('kpiFlSub').textContent = 'Chạy train_fl.py để xem live';
+        }
+
+        // RL & Routing KPI
+        const rt = data.routing || {};
+        if (data.stage === 'RL_TRAINING' && rlLive.step != null) {
+          document.getElementById('kpiRlMain').textContent = `Step ${rlLive.step}`;
+          document.getElementById('kpiRlSub').textContent =
+            `Reward: ${rlLive.reward != null ? rlLive.reward : '-'} • MLU: ${rlLive.mlu != null ? rlLive.mlu : '-'}`;
+        } else if (rt.available && rt.rl_mlu != null) {
+          document.getElementById('kpiRlMain').textContent = `${rt.rerouted_count} luồng đổi đường`;
+          const deltaTxt = rt.mlu_delta_pct != null ? ` (${rt.mlu_delta_pct >= 0 ? '-' : '+'}${Math.abs(rt.mlu_delta_pct).toFixed(1)}% MLU)` : '';
+          document.getElementById('kpiRlSub').textContent =
+            `OSPF ${(rt.ospf_mlu * 100).toFixed(1)}% -> RL ${(rt.rl_mlu * 100).toFixed(1)}%${deltaTxt}`;
+        } else {
+          document.getElementById('kpiRlMain').textContent = 'Chưa có route';
+          document.getElementById('kpiRlSub').textContent = 'Chờ RL PPO xuất định tuyến';
+        }
+
+        document.getElementById('topoMetaBadge').textContent =
+          `${data.network.num_routers} Routers • ${data.network.num_links} Links`;
+
+        const sampleLink = data.network.links[0];
+        document.getElementById('linkTimeBadge').textContent =
+          sampleLink && sampleLink.time ? `Time: ${sampleLink.time}` : '-';
+
+        renderTopology(data);
+        renderFlChart(data);
+        renderRlOrSdnChart(data);
+        renderLinksTable(data);
+        renderRoutesTable(data);
+      }
+
+      function showTooltip(evt, html) {
+        const rect = topoContainer.getBoundingClientRect();
+        tooltip.innerHTML = html;
+        tooltip.style.display = 'block';
+        let left = evt.clientX - rect.left + 14;
+        let top = evt.clientY - rect.top + 14;
+        if (left + 220 > rect.width) left = Math.max(8, left - 235);
+        if (top + 150 > rect.height) top = Math.max(8, top - 155);
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${top}px`;
+      }
+
+      function hideTooltip() {
+        tooltip.style.display = 'none';
+      }
+
+      function renderTopology(data) {
+        const W = 900, H = 450;
+        const nodes = data.network.nodes || [];
+        const links = data.network.links || [];
+        const nodeById = {};
+        nodes.forEach(n => {
+          nodeById[n.id] = {
+            ...n,
+            px: Math.round(n.x * W),
+            py: Math.round(n.y * H)
+          };
+        });
+
+        // Build highlighted edge set if user clicked a route
+        const highlightedEdges = new Set();
+        const highlightedNodes = new Set();
+        if (selectedRoute && Array.isArray(selectedRoute.nodes) && selectedRoute.nodes.length >= 2) {
+          const rn = selectedRoute.nodes;
+          for (let i = 0; i < rn.length; i++) {
+            highlightedNodes.add(rn[i]);
+            if (i + 1 < rn.length) {
+              const a = Math.min(rn[i], rn[i + 1]);
+              const b = Math.max(rn[i], rn[i + 1]);
+              highlightedEdges.add(`${a}-${b}`);
+            }
+          }
+        }
+
+        const svgNS = 'http://www.w3.org/2000/svg';
+        topoSvg.innerHTML = '';
+
+        // Subtle background grid
+        const defs = document.createElementNS(svgNS, 'defs');
+        defs.innerHTML = `
+          <pattern id="gridPat" width="45" height="45" patternUnits="userSpaceOnUse">
+            <path d="M 45 0 L 0 0 0 45" fill="none" stroke="#111d35" stroke-width="1"/>
+          </pattern>
+        `;
+        topoSvg.appendChild(defs);
+        const bgRect = document.createElementNS(svgNS, 'rect');
+        bgRect.setAttribute('width', W);
+        bgRect.setAttribute('height', H);
+        bgRect.setAttribute('fill', 'url(#gridPat)');
+        topoSvg.appendChild(bgRect);
+
+        // Draw Links
+        links.forEach(lk => {
+          const nu = nodeById[lk.u];
+          const nv = nodeById[lk.v];
+          if (!nu || !nv) return;
+
+          const edgeKey = `${Math.min(lk.u, lk.v)}-${Math.max(lk.u, lk.v)}`;
+          const isHighlighted = highlightedEdges.has(edgeKey);
+          const color = isHighlighted ? '#22d3ee' : utilColor(lk.U_utilization);
+          const baseWidth = isHighlighted ? 5.5 : (2.2 + lk.U_utilization * 4.2);
+
+          const g = document.createElementNS(svgNS, 'g');
+          g.style.cursor = 'pointer';
+
+          // Glow line
+          if (isHighlighted || lk.U_utilization >= 0.75) {
+            const glow = document.createElementNS(svgNS, 'line');
+            glow.setAttribute('x1', nu.px);
+            glow.setAttribute('y1', nu.py);
+            glow.setAttribute('x2', nv.px);
+            glow.setAttribute('y2', nv.py);
+            glow.setAttribute('stroke', color);
+            glow.setAttribute('stroke-width', baseWidth + 5);
+            glow.setAttribute('stroke-opacity', isHighlighted ? '0.32' : '0.2');
+            g.appendChild(glow);
+          }
+
+          // Base link line
+          const line = document.createElementNS(svgNS, 'line');
+          line.setAttribute('x1', nu.px);
+          line.setAttribute('y1', nu.py);
+          line.setAttribute('x2', nv.px);
+          line.setAttribute('y2', nv.py);
+          line.setAttribute('stroke', color);
+          line.setAttribute('stroke-width', baseWidth);
+          line.setAttribute('stroke-opacity', selectedRoute && !isHighlighted ? '0.32' : '0.88');
+          g.appendChild(line);
+
+          // Animated flow overlay when traffic > 0 or highlighted
+          if (isHighlighted || lk.load_mbps > 0.2) {
+            const anim = document.createElementNS(svgNS, 'line');
+            anim.setAttribute('x1', nu.px);
+            anim.setAttribute('y1', nu.py);
+            anim.setAttribute('x2', nv.px);
+            anim.setAttribute('y2', nv.py);
+            anim.setAttribute('stroke', isHighlighted ? '#ffffff' : '#e2e8f0');
+            anim.setAttribute('stroke-width', isHighlighted ? '2.2' : '1.3');
+            anim.setAttribute('stroke-opacity', isHighlighted ? '0.9' : '0.45');
+            anim.setAttribute('class', isHighlighted ? 'route-highlight' : 'flow-anim');
+            g.appendChild(anim);
+          }
+
+          // Utilization label at midpoint (skip tiny 0% clutter on dense GEANT unless active)
+          if (nodes.length <= 15 || lk.U_utilization >= 0.25 || isHighlighted) {
+            const mx = (nu.px + nv.px) / 2;
+            const my = (nu.py + nv.py) / 2;
+            const lbl = document.createElementNS(svgNS, 'text');
+            lbl.setAttribute('x', mx);
+            lbl.setAttribute('y', my - 4);
+            lbl.setAttribute('text-anchor', 'middle');
+            lbl.setAttribute('fill', isHighlighted ? '#67e8f9' : '#cbd5e1');
+            lbl.setAttribute('font-size', '10');
+            lbl.setAttribute('font-weight', '700');
+            lbl.textContent = `${(lk.U_utilization * 100).toFixed(0)}%`;
+            g.appendChild(lbl);
+          }
+
+          // Wide invisible hit target for easy hover
+          const hit = document.createElementNS(svgNS, 'line');
+          hit.setAttribute('x1', nu.px);
+          hit.setAttribute('y1', nu.py);
+          hit.setAttribute('x2', nv.px);
+          hit.setAttribute('y2', nv.py);
+          hit.setAttribute('stroke', 'transparent');
+          hit.setAttribute('stroke-width', '16');
+          g.appendChild(hit);
+
+          g.addEventListener('mousemove', evt => {
+            showTooltip(evt, `
+              <div class="tt-head">Liên kết ${lk.link_id} (${lk.src_host} &harr; ${lk.dst_host})</div>
+              <div class="tt-row"><span>Load / Cap:</span><strong>${lk.load_mbps.toFixed(2)} / ${lk.capacity_mbps} Mbps</strong></div>
+              <div class="tt-row"><span>U_utilization:</span><strong style="color:${utilColor(lk.U_utilization)}">${(lk.U_utilization * 100).toFixed(2)}%</strong></div>
+              <div class="tt-row"><span>B_available:</span><strong>${lk.B_available_mbps.toFixed(2)} Mbps</strong></div>
+              <div class="tt-row"><span>D_delay:</span><strong>${lk.D_delay_ms.toFixed(2)} ms</strong></div>
+              <div class="tt-row"><span>L_packet_loss:</span><strong>${(lk.L_packet_loss * 100).toFixed(3)}%</strong></div>
+              <div class="tt-row"><span>Active RL Flows:</span><strong>${lk.active_rl_flows || 0}</strong></div>
+            `);
+          });
+          g.addEventListener('mouseleave', hideTooltip);
+          topoSvg.appendChild(g);
+        });
+
+        // Draw Router & Host Nodes
+        const radius = nodes.length > 18 ? 13 : 16;
+        nodes.forEach(n => {
+          const p = nodeById[n.id];
+          const isNodeHi = highlightedNodes.has(n.id);
+          const isEndpoint = selectedRoute &&
+            (selectedRoute.nodes[0] === n.id || selectedRoute.nodes[selectedRoute.nodes.length - 1] === n.id);
+
+          const g = document.createElementNS(svgNS, 'g');
+          g.style.cursor = 'pointer';
+
+          if (isNodeHi) {
+            const ring = document.createElementNS(svgNS, 'circle');
+            ring.setAttribute('cx', p.px);
+            ring.setAttribute('cy', p.py);
+            ring.setAttribute('r', radius + 6);
+            ring.setAttribute('fill', 'none');
+            ring.setAttribute('stroke', isEndpoint ? '#34d399' : '#22d3ee');
+            ring.setAttribute('stroke-width', '2.5');
+            g.appendChild(ring);
+          }
+
+          const circle = document.createElementNS(svgNS, 'circle');
+          circle.setAttribute('cx', p.px);
+          circle.setAttribute('cy', p.py);
+          circle.setAttribute('r', radius);
+          circle.setAttribute('fill', isEndpoint ? '#065f46' : (isNodeHi ? '#0e7490' : '#13213d'));
+          circle.setAttribute('stroke', isNodeHi ? '#67e8f9' : '#38bdf8');
+          circle.setAttribute('stroke-width', '2');
+          g.appendChild(circle);
+
+          const txt = document.createElementNS(svgNS, 'text');
+          txt.setAttribute('x', p.px);
+          txt.setAttribute('y', p.py + 4);
+          txt.setAttribute('text-anchor', 'middle');
+          txt.setAttribute('fill', '#f8fafc');
+          txt.setAttribute('font-size', nodes.length > 18 ? '10' : '11');
+          txt.setAttribute('font-weight', '700');
+          txt.textContent = n.router;
+          g.appendChild(txt);
+
+          const city = document.createElementNS(svgNS, 'text');
+          city.setAttribute('x', p.px);
+          city.setAttribute('y', p.py + radius + 13);
+          city.setAttribute('text-anchor', 'middle');
+          city.setAttribute('fill', '#94a3b8');
+          city.setAttribute('font-size', nodes.length > 18 ? '9.5' : '10.5');
+          city.setAttribute('font-weight', '600');
+          city.textContent = `${n.city} (${n.host})`;
+          g.appendChild(city);
+
+          g.addEventListener('mousemove', evt => {
+            showTooltip(evt, `
+              <div class="tt-head">Router ${n.router} &mdash; ${n.city}</div>
+              <div class="tt-row"><span>Attached Host:</span><strong>${n.host}</strong></div>
+              <div class="tt-row"><span>Host IP:</span><strong class="mono">${n.ip}</strong></div>
+              <div class="tt-row"><span>Switch DPID:</span><strong>${n.id + 1}</strong></div>
+            `);
+          });
+          g.addEventListener('mouseleave', hideTooltip);
+          topoSvg.appendChild(g);
+        });
+      }
+
+      function prepareCanvas(canvas) {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.parentElement.getBoundingClientRect();
+        canvas.width = Math.max(200, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(120, Math.floor(rect.height * dpr));
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        return { ctx, w: rect.width, h: rect.height };
+      }
+
+      function drawEmptyChart(ctx, w, h, msg) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '600 12px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(msg, w / 2, h / 2);
+      }
+
+      function renderFlChart(data) {
+        const canvas = document.getElementById('flCanvas');
+        const { ctx, w, h } = prepareCanvas(canvas);
+        const hist = (data.fl && data.fl.live && data.fl.live.history) || [];
+
+        if (!hist.length) {
+          const msg = data.stage === 'FL_TRAINING'
+            ? 'Đang huấn luyện Round 1 trên 3 FL Clients...'
+            : 'Chưa có lịch sử FL Round trong phiên này (chạy fl/train_fl.py để xem live)';
+          drawEmptyChart(ctx, w, h, msg);
+          return;
+        }
+
+        ctx.clearRect(0, 0, w, h);
+        const pad = { l: 48, r: 16, t: 22, b: 26 };
+        const pw = w - pad.l - pad.r;
+        const ph = h - pad.t - pad.b;
+
+        const allVals = [];
+        hist.forEach(pt => {
+          if (pt.mean_val_loss != null) allVals.push(pt.mean_val_loss);
+          if (pt.client_losses) {
+            Object.values(pt.client_losses).forEach(v => { if (v != null) allVals.push(v); });
+          }
+        });
+        let minY = Math.min(...allVals);
+        let maxY = Math.max(...allVals);
+        if (Math.abs(maxY - minY) < 1e-6) { maxY += 0.01; minY = Math.max(0, minY - 0.01); }
+
+        const maxRound = Math.max((data.fl.live.total_rounds || 1), hist[hist.length - 1].round, 2);
+        const xOf = r => pad.l + ((r - 1) / Math.max(maxRound - 1, 1)) * pw;
+        const yOf = v => pad.t + ph - ((v - minY) / (maxY - minY)) * ph;
+
+        // Grid lines
+        ctx.strokeStyle = '#172542';
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px Consolas, monospace';
+        for (let i = 0; i <= 3; i++) {
+          const val = minY + ((maxY - minY) * i) / 3;
+          const y = yOf(val);
+          ctx.beginPath();
+          ctx.moveTo(pad.l, y);
+          ctx.lineTo(w - pad.r, y);
+          ctx.stroke();
+          ctx.textAlign = 'right';
+          ctx.fillText(val.toFixed(4), pad.l - 5, y + 3);
+        }
+
+        // Per-client dashed lines
+        const clientColors = { client_1: '#34d399', client_2: '#fbbf24', client_3: '#a78bfa' };
+        Object.entries(clientColors).forEach(([cid, col]) => {
+          const pts = hist.filter(p => p.client_losses && p.client_losses[cid] != null);
+          if (!pts.length) return;
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          pts.forEach((p, idx) => {
+            const x = xOf(p.round), y = yOf(p.client_losses[cid]);
+            if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Global mean validation loss
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        hist.forEach((p, idx) => {
+          const x = xOf(p.round), y = yOf(p.mean_val_loss);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        hist.forEach(p => {
+          const x = xOf(p.round), y = yOf(p.mean_val_loss);
+          ctx.fillStyle = '#22d3ee';
+          ctx.beginPath();
+          ctx.arc(x, y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // X labels & Legend
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText('R1', pad.l, h - 7);
+        ctx.textAlign = 'right';
+        ctx.fillText(`R${maxRound}`, w - pad.r, h - 7);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#22d3ee'; ctx.fillText('● Global Mean', pad.l + 4, 13);
+        ctx.fillStyle = '#34d399'; ctx.fillText('-- C1', pad.l + 96, 13);
+        ctx.fillStyle = '#fbbf24'; ctx.fillText('-- C2', pad.l + 136, 13);
+        ctx.fillStyle = '#a78bfa'; ctx.fillText('-- C3', pad.l + 176, 13);
+      }
+
+      function renderDualSeriesCanvas(canvas, items, xKey, y1Key, y1Label, y1Color, y2Key, y2Label, y2Color, emptyMsg) {
+        const { ctx, w, h } = prepareCanvas(canvas);
+        const valid = (items || []).filter(d => d[y1Key] != null || d[y2Key] != null);
+        if (valid.length < 2) {
+          drawEmptyChart(ctx, w, h, emptyMsg);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        const pad = { l: 44, r: 42, t: 22, b: 24 };
+        const pw = w - pad.l - pad.r;
+        const ph = h - pad.t - pad.b;
+
+        const v1 = valid.map(d => Number(d[y1Key] ?? 0));
+        const v2 = valid.map(d => Number(d[y2Key] ?? 0));
+        let min1 = Math.min(...v1), max1 = Math.max(...v1);
+        let min2 = Math.min(...v2), max2 = Math.max(...v2);
+        if (Math.abs(max1 - min1) < 1e-6) { max1 += 1; min1 -= 1; }
+        if (Math.abs(max2 - min2) < 1e-6) { max2 += 0.1; min2 = Math.max(0, min2 - 0.1); }
+
+        const xOf = idx => pad.l + (idx / (valid.length - 1)) * pw;
+        const y1Of = val => pad.t + ph - ((val - min1) / (max1 - min1)) * ph;
+        const y2Of = val => pad.t + ph - ((val - min2) / (max2 - min2)) * ph;
+
+        ctx.strokeStyle = '#172542';
+        ctx.lineWidth = 1;
+        ctx.font = '10px Consolas, monospace';
+        for (let i = 0; i <= 3; i++) {
+          const y = pad.t + ph - (ph * i) / 3;
+          ctx.beginPath();
+          ctx.moveTo(pad.l, y);
+          ctx.lineTo(w - pad.r, y);
+          ctx.stroke();
+
+          const val1 = min1 + ((max1 - min1) * i) / 3;
+          const val2 = min2 + ((max2 - min2) * i) / 3;
+          ctx.fillStyle = y1Color;
+          ctx.textAlign = 'right';
+          ctx.fillText(val1.toFixed(1), pad.l - 5, y + 3);
+          ctx.fillStyle = y2Color;
+          ctx.textAlign = 'left';
+          ctx.fillText(val2.toFixed(2), w - pad.r + 5, y + 3);
+        }
+
+        // Line 1
+        ctx.strokeStyle = y1Color;
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        valid.forEach((d, i) => {
+          const x = xOf(i), y = y1Of(Number(d[y1Key] ?? min1));
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Line 2
+        ctx.strokeStyle = y2Color;
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        valid.forEach((d, i) => {
+          const x = xOf(i), y = y2Of(Number(d[y2Key] ?? min2));
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        ctx.fillStyle = y1Color;
+        ctx.textAlign = 'left';
+        ctx.fillText(`● ${y1Label}`, pad.l + 4, 13);
+        ctx.fillStyle = y2Color;
+        ctx.fillText(`● ${y2Label}`, pad.l + 125, 13);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(String(valid[0][xKey] ?? ''), pad.l, h - 6);
+        ctx.textAlign = 'right';
+        ctx.fillText(String(valid[valid.length - 1][xKey] ?? ''), w - pad.r, h - 6);
+      }
+
+      function renderRlOrSdnChart(data) {
+        const canvas = document.getElementById('rlCanvas');
+        if (activeChartTab === 'rl_reward') {
+          renderDualSeriesCanvas(
+            canvas,
+            data.rl && data.rl.history,
+            'step',
+            'reward', 'Episode Reward', '#38bdf8',
+            'mlu', 'MLU', '#f59e0b',
+            'Chưa có log huấn luyện RL cho topology này'
+          );
+        } else if (activeChartTab === 'rl_qos') {
+          renderDualSeriesCanvas(
+            canvas,
+            data.rl && data.rl.history,
+            'step',
+            'avg_delay', 'Delay (ms)', '#a78bfa',
+            'avg_loss', 'Packet Loss', '#ef4444',
+            'Chưa có log Delay/Loss RL cho topology này'
+          );
+        } else {
+          renderDualSeriesCanvas(
+            canvas,
+            data.sdn && data.sdn.series,
+            'timestamp',
+            'throughput_mbps', 'Throughput (Mbps)', '#10b981',
+            'mlu_pct', 'SDN MLU (%)', '#38bdf8',
+            'Chưa có dữ liệu Ryu SDN Controller (Controller/rl_metrics.csv)'
+          );
+        }
+      }
+
+      function renderLinksTable(data) {
+        const tbody = document.getElementById('linksTbody');
+        const q = document.getElementById('linkSearch').value.trim().toLowerCase();
+        const links = (data.network.links || []).slice().sort((a, b) => b.U_utilization - a.U_utilization);
+
+        const rowsHtml = links
+          .filter(lk => !q || lk.link_id.toLowerCase().includes(q) || `${lk.src_host}-${lk.dst_host}`.toLowerCase().includes(q))
+          .map(lk => {
+            const pct = (lk.U_utilization * 100).toFixed(2);
+            const col = utilColor(lk.U_utilization);
+            return `
+              <tr>
+                <td class="mono"><strong>${lk.link_id}</strong></td>
+                <td class="mono">${lk.src_host} &harr; ${lk.dst_host}</td>
+                <td>${lk.load_mbps.toFixed(2)}</td>
+                <td>${lk.capacity_mbps.toFixed(0)}</td>
+                <td>
+                  <div class="util-cell">
+                    <div class="mini-bar"><div class="mini-fill" style="width:${Math.min(100, pct)}%; background:${col}"></div></div>
+                    <strong style="color:${col}">${pct}%</strong>
+                  </div>
+                </td>
+                <td>${lk.B_available_mbps.toFixed(2)}</td>
+                <td>${lk.D_delay_ms.toFixed(2)}</td>
+                <td>${(lk.L_packet_loss * 100).toFixed(3)}%</td>
+                <td>${lk.active_rl_flows || 0}</td>
+              </tr>
+            `;
+          }).join('');
+
+        tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;color:#64748b">Không có liên kết khớp bộ lọc</td></tr>';
+      }
+
+      function renderRoutesTable(data) {
+        const tbody = document.getElementById('routesTbody');
+        const flows = (data.routing && data.routing.flows) || [];
+        const filterMode = document.getElementById('routeFilter').value;
+        const q = document.getElementById('routeSearch').value.trim().toLowerCase();
+
+        const filtered = flows.filter(f => {
+          if (filterMode === 'rerouted' && f.status !== 'rerouted') return false;
+          if (q) {
+            const pair = `${f.src_host}->${f.dst_host}`.toLowerCase();
+            const path = (f.router_path || '').toLowerCase();
+            if (!pair.includes(q) && !path.includes(q)) return false;
+          }
+          return true;
+        });
+
+        if (!filtered.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b">Chưa có dữ liệu định tuyến khớp bộ lọc</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = filtered.map((f, idx) => {
+          const key = `${f.src_host}->${f.dst_host}`;
+          const isSel = selectedRoute && selectedRoute.key === key;
+          let badgeCls = 'badge-cyan';
+          if (f.status === 'rerouted') badgeCls = 'badge-violet';
+          else if (f.status === 'shortest_path') badgeCls = 'badge-green';
+
+          return `
+            <tr class="clickable ${isSel ? 'selected-route' : ''}" data-idx="${idx}">
+              <td class="mono"><strong>${f.src_host} &rarr; ${f.dst_host}</strong></td>
+              <td>${f.demand_mbps.toFixed(3)} Mbps</td>
+              <td>${f.hop_count}</td>
+              <td class="mono">${f.router_path}</td>
+              <td><span class="badge ${badgeCls}">${f.status}</span></td>
+            </tr>
+          `;
+        }).join('');
+
+        tbody.querySelectorAll('tr.clickable').forEach(tr => {
+          tr.addEventListener('click', () => {
+            const f = filtered[Number(tr.dataset.idx)];
+            const key = `${f.src_host}->${f.dst_host}`;
+            if (selectedRoute && selectedRoute.key === key) {
+              selectedRoute = null;
+              document.getElementById('clearRouteWrap').style.display = 'none';
+            } else {
+              selectedRoute = { key, nodes: f.nodes, src_host: f.src_host, dst_host: f.dst_host };
+              document.getElementById('clearRouteWrap').style.display = 'block';
+            }
+            renderTopology(latestData);
+            renderRoutesTable(latestData);
+          });
+        });
+      }
+
+      window.addEventListener('resize', () => {
+        if (latestData) {
+          renderFlChart(latestData);
+          renderRlOrSdnChart(latestData);
+        }
+      });
+
+      fetchState();
+      setInterval(fetchState, 1500);
+    })();
+  </script>
+</body>
+</html>

@@ -165,6 +165,8 @@ def main():
         output_dir=default_demo_dir,
         title_suffix=topo.upper(),
         verbose=1,
+        topology=topo,
+        total_timesteps=args.timesteps,
     )
 
     policy_kwargs = {"net_arch": {"pi": [256, 128], "vf": [256, 128]}}

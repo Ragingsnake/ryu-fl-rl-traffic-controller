@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from fl.model import create_model
+from dashboard.state_writer import record_fl_round
 
 
 def get_initial_parameters(
@@ -40,6 +41,8 @@ class SaveModelStrategy(fl.server.strategy.FedAvg):
         f_in: int,
         f_out: int,
         *args,
+        topology: str = "geant",
+        num_rounds: int = 20,
         **kwargs
     ):
         super().__init__(*args, **kwargs)
@@ -47,6 +50,8 @@ class SaveModelStrategy(fl.server.strategy.FedAvg):
         self.model_save_path = model_save_path
         self.f_in = f_in
         self.f_out = f_out
+        self.topology = topology
+        self.num_rounds = num_rounds
 
     def aggregate_fit(
         self,
@@ -109,6 +114,20 @@ class SaveModelStrategy(fl.server.strategy.FedAvg):
 
         return aggregated_parameters, aggregated_metrics
 
+    def aggregate_evaluate(self, server_round: int, results, failures):
+        loss_aggregated, metrics_aggregated = super().aggregate_evaluate(server_round, results, failures)
+        if loss_aggregated is not None:
+            client_losses = [float(eval_res.loss) for _, eval_res in results]
+            record_fl_round(
+                topology=self.topology,
+                strategy="fedavg",
+                current_round=server_round,
+                total_rounds=self.num_rounds,
+                mean_val_loss=float(loss_aggregated),
+                client_losses=client_losses,
+            )
+        return loss_aggregated, metrics_aggregated
+
 
 class SaveModelFedAdamStrategy(fl.server.strategy.FedAdam):
     """FedAdam strategy with global model checkpoint saving."""
@@ -119,6 +138,8 @@ class SaveModelFedAdamStrategy(fl.server.strategy.FedAdam):
         f_in: int,
         f_out: int,
         *args,
+        topology: str = "geant",
+        num_rounds: int = 20,
         **kwargs
     ):
         super().__init__(*args, **kwargs)
@@ -126,6 +147,8 @@ class SaveModelFedAdamStrategy(fl.server.strategy.FedAdam):
         self.model_save_path = model_save_path
         self.f_in = f_in
         self.f_out = f_out
+        self.topology = topology
+        self.num_rounds = num_rounds
 
     def aggregate_fit(
         self,
@@ -188,6 +211,20 @@ class SaveModelFedAdamStrategy(fl.server.strategy.FedAdam):
 
         return aggregated_parameters, aggregated_metrics
 
+    def aggregate_evaluate(self, server_round: int, results, failures):
+        loss_aggregated, metrics_aggregated = super().aggregate_evaluate(server_round, results, failures)
+        if loss_aggregated is not None:
+            client_losses = [float(eval_res.loss) for _, eval_res in results]
+            record_fl_round(
+                topology=self.topology,
+                strategy="fedadam",
+                current_round=server_round,
+                total_rounds=self.num_rounds,
+                mean_val_loss=float(loss_aggregated),
+                client_losses=client_losses,
+            )
+        return loss_aggregated, metrics_aggregated
+
 
 def build_strategy(
     num_rounds: int,
@@ -195,7 +232,8 @@ def build_strategy(
     model_save_path: str = "models/fl_global_model.pt",
     f_in: int = 24,
     f_out: int = 24,
-    strategy_type: str = "fedadam"
+    strategy_type: str = "fedadam",
+    topology: str = "geant",
 ) -> fl.server.strategy.Strategy:
     """Build FedAvg or FedAdam strategy."""
 
@@ -215,6 +253,8 @@ def build_strategy(
         "model_save_path": model_save_path,
         "f_in": f_in,
         "f_out": f_out,
+        "topology": topology,
+        "num_rounds": num_rounds,
         "fraction_fit": 1.0,
         "fraction_evaluate": 1.0,
         "min_fit_clients": num_clients,

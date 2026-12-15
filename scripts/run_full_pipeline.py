@@ -13,6 +13,10 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from dashboard.state_writer import ensure_dashboard_running, update_pipeline_status
 
 
 def run_step(command: list[str], step_name: str) -> None:
@@ -50,6 +54,8 @@ def run_topology_pipeline(
     fl_model_path_override: Path | None = None,
     rl_model_path_override: Path | None = None,
     emulate_mininet: bool = False,
+    dashboard_port: int = 8050,
+    no_dashboard: bool = False,
 ) -> None:
     topo_lower = topology.lower()
     topo_upper = topology.upper()
@@ -59,6 +65,7 @@ def run_topology_pipeline(
     pred_csv_path = PROJECT_ROOT / "results" / "predictions" / topo_upper / "predicted_link_metrics.csv"
     topo_json_path = PROJECT_ROOT / "data" / f"{topo_lower}_topology.json"
     tm_npy_path = PROJECT_ROOT / "data" / "generated" / f"{topo_lower}_traffic_matrices.npy"
+    state_file = PROJECT_ROOT / "results" / "dashboard_live_state.json"
 
     # Step 0 (NSFNET only): Ensure FL client NPZ datasets & raw OD CSV exist
     if topo_lower == "nsfnet":
@@ -84,11 +91,22 @@ def run_topology_pipeline(
         str(fl_rounds),
         "--model_save_path",
         str(fl_model_path),
+        "--dashboard_port",
+        str(dashboard_port),
+        "--no_browser",
     ]
+    if no_dashboard:
+        cmd_fl.append("--no_dashboard")
     run_step(cmd_fl, f"[{topo_upper}] Step 1: FL Client Training & Server Aggregation ({strategy.upper()})")
 
     # Step 2: Evaluate Global FL Model
     if not skip_fl_eval:
+        update_pipeline_status(
+            stage="FL_EVALUATING",
+            topology=topo_lower,
+            message=f"[{topo_upper}] Step 2: Đang đánh giá mô hình FL Global trên tập Test...",
+            state_path=state_file,
+        )
         eval_topo_map = {"geant": "GEANT", "abilene": "Abilene", "nsfnet": "NSFNET"}
         cmd_eval_fl = [
             sys.executable,
@@ -101,6 +119,12 @@ def run_topology_pipeline(
         run_step(cmd_eval_fl, f"[{topo_upper}] Step 2: Evaluate Global FL Model")
 
     # Step 3: Export link-level FL predictions (10 columns)
+    update_pipeline_status(
+        stage="FL_LINK_EXPORT",
+        topology=topo_lower,
+        message=f"[{topo_upper}] Step 3: Đang dự đoán 10 chỉ số liên kết mạng từ mô hình FL...",
+        state_path=state_file,
+    )
     cmd_export_links = [
         sys.executable,
         "fl/export_link_predictions.py",
@@ -117,6 +141,12 @@ def run_topology_pipeline(
 
     # Step 4: Prepare RL topology JSON + Traffic Matrix .npy from *_od_state.csv (if missing or forced)
     if force_prepare or not topo_json_path.exists() or not tm_npy_path.exists():
+        update_pipeline_status(
+            stage="RL_DATA_PREP",
+            topology=topo_lower,
+            message=f"[{topo_upper}] Step 4: Đang chuẩn bị đồ thị Topology & Traffic Matrix cho RL...",
+            state_path=state_file,
+        )
         cmd_prepare_rl = [
             sys.executable,
             "rl/prepare_rl_data.py",
@@ -133,6 +163,12 @@ def run_topology_pipeline(
         )
 
     # Step 5: Train RL PPO agent using prepared TM + FL link predictions
+    update_pipeline_status(
+        stage="RL_TRAINING",
+        topology=topo_lower,
+        message=f"[{topo_upper}] Step 5: Đang huấn luyện tác tử RL (PPO) với {rl_timesteps} timesteps...",
+        state_path=state_file,
+    )
     cmd_rl = [
         sys.executable,
         "rl/train_rl.py",
@@ -152,6 +188,12 @@ def run_topology_pipeline(
     run_step(cmd_rl, f"[{topo_upper}] Step 5: Train RL Agent (PPO)")
 
     # Step 6: Run RL inference and export host-to-host routing decisions
+    update_pipeline_status(
+        stage="RL_ROUTING",
+        topology=topo_lower,
+        message=f"[{topo_upper}] Step 6: Đang xuất bảng quyết định định tuyến Host-to-Host từ RL...",
+        state_path=state_file,
+    )
     cmd_routes = [
         sys.executable,
         "rl/predict_routes.py",
@@ -177,6 +219,13 @@ def run_topology_pipeline(
     else:
         cmd_apply_topo.append("--headless")
     run_step(cmd_apply_topo, f"[{topo_upper}] Step 7: Apply RL Decisions to Topology")
+
+    update_pipeline_status(
+        stage="COMPLETED",
+        topology=topo_lower,
+        message=f"[{topo_upper}] Hoàn tất toàn bộ Pipeline FL -> RL -> Định tuyến Topology!",
+        state_path=state_file,
+    )
 
 
 def main() -> None:
@@ -216,6 +265,22 @@ def main() -> None:
         action="store_true",
         help="Quick verification mode (2 FL rounds, 2048 RL timesteps)",
     )
+    parser.add_argument(
+        "--dashboard_port",
+        type=int,
+        default=8050,
+        help="Port for the realtime web dashboard (default: 8050)",
+    )
+    parser.add_argument(
+        "--no_dashboard",
+        action="store_true",
+        help="Disable auto-starting the realtime web dashboard",
+    )
+    parser.add_argument(
+        "--no_browser",
+        action="store_true",
+        help="Do not auto-open browser window when starting dashboard",
+    )
     args = parser.parse_args()
 
     if not (PROJECT_ROOT / "fl").exists() or not (PROJECT_ROOT / "rl").exists():
@@ -238,6 +303,13 @@ def main() -> None:
     print("=" * 60, flush=True)
 
     total_start = time.time()
+    if not args.no_dashboard:
+        ensure_dashboard_running(
+            port=args.dashboard_port,
+            open_browser=not args.no_browser,
+            topology=targets[0] if len(targets) == 1 else None,
+        )
+
     for topo in targets:
         run_topology_pipeline(
             topology=topo,
@@ -252,6 +324,8 @@ def main() -> None:
             fl_model_path_override=Path(args.fl_model_path) if args.fl_model_path else None,
             rl_model_path_override=Path(args.rl_model_path) if args.rl_model_path else None,
             emulate_mininet=args.emulate_mininet,
+            dashboard_port=args.dashboard_port,
+            no_dashboard=args.no_dashboard,
         )
 
     total_duration = time.time() - total_start

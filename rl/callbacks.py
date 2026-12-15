@@ -1,8 +1,11 @@
 import csv
 import os
+import time
 
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
+
+from dashboard.state_writer import record_rl_progress
 
 
 def plot_training_curves(csv_path: str, output_dir: str = "results/demo", title_suffix: str = "") -> None:
@@ -182,21 +185,40 @@ class MetricsCallback(BaseCallback):
     Logs MLU, avg_delay, avg_loss, and reward per episode.
     """
 
-    def __init__(self, log_dir: str, output_dir: str = None, title_suffix: str = "", verbose: int = 0):
+    def __init__(
+        self,
+        log_dir: str,
+        output_dir: str = None,
+        title_suffix: str = "",
+        verbose: int = 0,
+        topology: str | None = None,
+        total_timesteps: int | None = None,
+    ):
         super().__init__(verbose)
         self.log_dir = log_dir
         self.output_dir = output_dir or os.path.join(os.path.dirname(self.log_dir), "demo")
         self.title_suffix = title_suffix
+        self.topology = (topology or title_suffix or os.path.basename(os.path.normpath(log_dir))).lower()
+        self.total_timesteps = total_timesteps
         self.csv_path = os.path.join(self.log_dir, "training_metrics.csv")
         os.makedirs(self.log_dir, exist_ok=True)
         os.makedirs(self.output_dir, exist_ok=True)
         self.episode_count = 0
+        self._last_dashboard_push = 0.0
 
     def _on_training_start(self) -> None:
         """Initialize or truncate CSV only when training begins."""
         with open(self.csv_path, mode="w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["step", "episode", "reward", "mlu", "avg_delay", "avg_loss"])
+        if self.topology in ("abilene", "nsfnet", "geant"):
+            record_rl_progress(
+                topology=self.topology,
+                step=0,
+                total_steps=self.total_timesteps,
+                episode=0,
+                stage="RL_TRAINING",
+            )
 
     def _on_step(self) -> bool:
         dones = self.locals.get("dones")
@@ -217,6 +239,21 @@ class MetricsCallback(BaseCallback):
                             writer = csv.writer(f)
                             writer.writerow(
                                 [self.num_timesteps, self.episode_count, ep_reward, mlu, avg_delay, avg_loss]
+                            )
+
+                        now = time.time()
+                        if self.topology in ("abilene", "nsfnet", "geant") and (now - self._last_dashboard_push >= 0.8):
+                            self._last_dashboard_push = now
+                            record_rl_progress(
+                                topology=self.topology,
+                                step=int(self.num_timesteps),
+                                total_steps=self.total_timesteps,
+                                episode=self.episode_count,
+                                reward=float(ep_reward),
+                                mlu=float(mlu),
+                                avg_delay=float(avg_delay),
+                                avg_loss=float(avg_loss),
+                                stage="RL_TRAINING",
                             )
 
                         if self.verbose > 0 and self.episode_count % 10 == 0:

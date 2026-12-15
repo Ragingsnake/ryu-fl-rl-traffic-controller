@@ -7,6 +7,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from dashboard.state_writer import update_pipeline_status
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ROUTER_VIRTUAL_MAC = "00:00:00:00:fe:fe"
 
@@ -318,5 +320,15 @@ def apply_rl_decisions_to_topology(
     print(f"OpenFlow Rules File : {rules_path}")
     print(f"Applied Link Metrics: {applied_csv_path}")
     print("=" * 64)
+
+    if output_dir is None:
+        update_pipeline_status(
+            stage="TOPO_APPLIED",
+            topology=topo_lower,
+            message=(
+                f"[{summary['topology']}] Đã áp dụng {applied_routes} luồng định tuyến RL vào Topology "
+                f"({total_flow_entries} OpenFlow rules | Post-Apply MLU: {summary['post_apply_mlu'] * 100:.1f}%)"
+            ),
+        )
 
     return summary
