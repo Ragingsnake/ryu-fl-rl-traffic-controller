@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import shlex
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,23 @@ def _extract_live_mininet_ports(
     return inter_router_port, host_edge_port
 
 
+def _restore_sudo_ownership(*paths: Path) -> None:
+    """When invoked via sudo on Linux, restore file/dir ownership back to the invoking user."""
+    if not hasattr(os, "chown"):
+        return
+    uid_str = os.environ.get("SUDO_UID")
+    gid_str = os.environ.get("SUDO_GID")
+    if not uid_str or not gid_str:
+        return
+    try:
+        uid, gid = int(uid_str), int(gid_str)
+        for p in paths:
+            if p.exists():
+                os.chown(p, uid, gid)
+    except OSError:
+        pass
+
+
 def _clip(value: float, low: float, high: float) -> float:
     return min(max(float(value), low), high)
 
@@ -110,6 +128,7 @@ def apply_rl_decisions_to_topology(
     topo_lower = topology_name.lower()
     out_dir = output_dir or (PROJECT_ROOT / "results" / "routing")
     out_dir.mkdir(parents=True, exist_ok=True)
+    _restore_sudo_ownership(out_dir.parent, out_dir)
 
     json_path = routing_json_path or (out_dir / f"{topo_lower}_routing_decisions.json")
     csv_path = routing_csv_path or (out_dir / f"{topo_lower}_routing_decisions.csv")
@@ -269,6 +288,8 @@ def apply_rl_decisions_to_topology(
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(link_rows)
+
+    _restore_sudo_ownership(out_dir.parent, out_dir, rules_path, applied_csv_path)
 
     total_flow_entries = sum(len(v) for v in per_router_rules.values())
     max_util = max((row["U_utilization"] for row in link_rows), default=0.0)

@@ -241,7 +241,20 @@ def predict_routes(
     csv_out = out_dir / f"{topo_key}_routing_decisions.csv"
     json_out = out_dir / f"{topo_key}_routing_decisions.json"
 
-    pd.DataFrame(rows).to_csv(csv_out, index=False)
+    for target in (csv_out, json_out):
+        if target.exists():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+
+    try:
+        pd.DataFrame(rows).to_csv(csv_out, index=False)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Cannot write to {csv_out} (likely owned by root from an earlier 'sudo' run). "
+            f"Fix permissions once with: sudo chown -R $USER:$USER {out_dir.parent}"
+        ) from exc
 
     payload = {
         "topology": topo_key.upper(),
