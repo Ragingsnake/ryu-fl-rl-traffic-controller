@@ -1,12 +1,10 @@
 from __future__ import annotations
 
+import csv
 import json
 import shlex
 from pathlib import Path
 from typing import Any
-
-import numpy as np
-import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ROUTER_VIRTUAL_MAC = "00:00:00:00:fe:fe"
@@ -77,15 +75,19 @@ def _extract_live_mininet_ports(
     return inter_router_port, host_edge_port
 
 
+def _clip(value: float, low: float, high: float) -> float:
+    return min(max(float(value), low), high)
+
+
 def _compute_qos(load_mbps: float, capacity_mbps: float) -> tuple[float, float, float]:
-    util = float(np.clip(load_mbps / max(capacity_mbps, EPSILON), 0.0, 1.0))
+    util = _clip(load_mbps / max(capacity_mbps, EPSILON), 0.0, 1.0)
     q_delay = MAX_QUEUEING_DELAY_MS * util / (1.0 - util + EPSILON)
-    delay_ms = float(np.clip(BASE_DELAY_MS + q_delay, BASE_DELAY_MS, BASE_DELAY_MS + 500.0))
+    delay_ms = _clip(BASE_DELAY_MS + q_delay, BASE_DELAY_MS, BASE_DELAY_MS + 500.0)
     if util > LOSS_THRESHOLD:
         loss = ((util - LOSS_THRESHOLD) / (1.0 - LOSS_THRESHOLD)) * MAX_PACKET_LOSS
     else:
         loss = 0.0
-    return util, delay_ms, float(np.clip(loss, 0.0, MAX_PACKET_LOSS))
+    return util, delay_ms, _clip(loss, 0.0, MAX_PACKET_LOSS)
 
 
 def apply_rl_decisions_to_topology(
@@ -113,9 +115,16 @@ def apply_rl_decisions_to_topology(
     csv_path = routing_csv_path or (out_dir / f"{topo_lower}_routing_decisions.csv")
 
     if not json_path.exists():
-        raise FileNotFoundError(
-            f"RL routing JSON not found: {json_path}. Run rl/predict_routes.py --topology {topo_lower} first."
-        )
+        msg = f"RL routing JSON not found: {json_path}. Run 'python scripts/run_full_pipeline.py --topology {topo_lower}' first."
+        if net is not None:
+            print(f"[RL Apply] WARNING: {msg}")
+            print("[RL Apply] Mininet will continue; Ryu Controller will auto-sync routes once generated.")
+            return {
+                "topology": topology_name.upper(),
+                "mode": "live_mininet_pending_rl",
+                "applied_od_routes": 0,
+            }
+        raise FileNotFoundError(msg)
 
     decision_data = json.loads(json_path.read_text(encoding="utf-8"))
     routes: dict[str, list[int]] = decision_data.get("routes", {})
@@ -123,9 +132,16 @@ def apply_rl_decisions_to_topology(
 
     demands: dict[str, float] = {}
     if csv_path.exists():
-        df_routes = pd.read_csv(csv_path)
-        for row in df_routes.itertuples(index=False):
-            demands[f"{row.src_host}->{row.dst_host}"] = float(getattr(row, "demand_mbps", 0.0))
+        with csv_path.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                src_h = row.get("src_host", "")
+                dst_h = row.get("dst_host", "")
+                if src_h and dst_h:
+                    try:
+                        demands[f"{src_h}->{dst_h}"] = float(row.get("demand_mbps") or 0.0)
+                    except ValueError:
+                        demands[f"{src_h}->{dst_h}"] = 0.0
 
     if net is not None:
         inter_ports, host_ports = _extract_live_mininet_ports(net, routers, links, hosts)
@@ -234,7 +250,25 @@ def apply_rl_decisions_to_topology(
         )
 
     applied_csv_path = out_dir / f"{topo_lower}_applied_topo_metrics.csv"
-    pd.DataFrame(link_rows).to_csv(applied_csv_path, index=False)
+    fieldnames = [
+        "time",
+        "link_id",
+        "src_host",
+        "dst_host",
+        "src_port",
+        "dst_port",
+        "load_mbps",
+        "capacity_mbps",
+        "U_utilization",
+        "B_available_mbps",
+        "D_delay_ms",
+        "L_packet_loss",
+        "active_rl_flows",
+    ]
+    with applied_csv_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(link_rows)
 
     total_flow_entries = sum(len(v) for v in per_router_rules.values())
     max_util = max((row["U_utilization"] for row in link_rows), default=0.0)
