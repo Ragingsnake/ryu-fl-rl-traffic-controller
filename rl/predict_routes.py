@@ -35,6 +35,14 @@ DEFAULTS = {
         "rl_model": PROJECT_ROOT / "models" / "ppo_agent_abilene.zip",
         "num_managed": 15,
     },
+    "nsfnet": {
+        "topo_path": PROJECT_ROOT / "data" / "nsfnet_topology.json",
+        "tm_path": PROJECT_ROOT / "data" / "generated" / "nsfnet_traffic_matrices.npy",
+        "timestamps_path": PROJECT_ROOT / "data" / "generated" / "nsfnet_timestamps.json",
+        "pred_csv": PROJECT_ROOT / "results" / "predictions" / "NSFNET" / "predicted_link_metrics.csv",
+        "rl_model": PROJECT_ROOT / "models" / "ppo_agent_nsfnet.zip",
+        "num_managed": 20,
+    },
 }
 
 
@@ -269,7 +277,7 @@ def predict_routes(
 
 def main():
     parser = argparse.ArgumentParser(description="Generate RL routing decisions from trained PPO + FL metrics")
-    parser.add_argument("--topology", type=str, default="geant", choices=["geant", "abilene"])
+    parser.add_argument("--topology", type=str, default="geant", choices=["geant", "abilene", "nsfnet"])
     parser.add_argument("--rl_model_path", type=str, default=None)
     parser.add_argument("--pred_csv", type=str, default=None)
     parser.add_argument("--num_managed_od", type=int, default=None)

@@ -10,6 +10,8 @@ import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
 
+from fl.data_utils import resolve_dataset_dir
+
 
 class TrafficClient(fl.client.NumPyClient):
 
@@ -140,8 +142,7 @@ def load_data(
         data_root = project_root / data_root
 
     file_path = (
-        data_root
-        / dataset_name.upper()
+        resolve_dataset_dir(data_root, dataset_name)
         / f"client_{domain_id}.npz"
     )
 

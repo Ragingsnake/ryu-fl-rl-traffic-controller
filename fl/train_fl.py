@@ -49,7 +49,7 @@ def main():
         "--topology",
         type=str,
         default="geant",
-        choices=["geant", "abilene"],
+        choices=["geant", "abilene", "nsfnet"],
         help="Target topology"
     )
 

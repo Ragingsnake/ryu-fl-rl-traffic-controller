@@ -21,11 +21,19 @@ import pandas as pd
 TOPOLOGY_FILES = {
     "GEANT": PROJECT_ROOT / "topology" / "geant_topology.py",
     "ABILENE": PROJECT_ROOT / "topology" / "abilene_topology.py",
+    "NSFNET": PROJECT_ROOT / "topology" / "nsfnet_topology.py",
 }
 
 DEFAULT_OD_STATE_CSVS = {
     "GEANT": PROJECT_ROOT.parent / "Dataset" / "output" / "geant_od_state.csv",
     "ABILENE": PROJECT_ROOT.parent / "Dataset" / "output" / "abilene_od_state.csv",
+    "NSFNET": PROJECT_ROOT.parent / "Dataset" / "output" / "nsfnet_od_state.csv",
+}
+
+DEFAULT_WIDE_OD_CSVS = {
+    "GEANT": PROJECT_ROOT.parent / "Dataset" / "GEANT-OD_pair.csv",
+    "ABILENE": PROJECT_ROOT.parent / "Dataset" / "Abilene-OD_pair.csv",
+    "NSFNET": PROJECT_ROOT.parent / "Dataset" / "NSFNET-OD_pair.csv",
 }
 
 HOST_RE = re.compile(r"h(\d+)")
@@ -65,6 +73,9 @@ def write_topology_json(
         # 3 geographical domains matching CLIENT_RANGES (1-7, 8-15, 16-23 -> 0-6, 7-14, 15-22)
         def get_domain(nid: int) -> str:
             return "A" if nid <= 6 else ("B" if nid <= 14 else "C")
+    elif topo_key == "NSFNET":
+        def get_domain(nid: int) -> str:
+            return "A" if nid <= 4 else ("B" if nid <= 9 else "C")
     else:
         def get_domain(nid: int) -> str:
             return "A" if nid <= 3 else ("B" if nid <= 7 else "C")
@@ -209,6 +220,56 @@ def build_tm_from_od_state(
     return tm, times, scale_factor
 
 
+def build_tm_from_wide_od_csv(
+    wide_csv: Path,
+    routers: dict[int, str],
+    links: list[tuple[int, int]],
+    capacity_mbps: float = 100.0,
+    target_peak_util: float = 0.85,
+    max_timesteps: int | None = None,
+) -> tuple[np.ndarray, list[str], float]:
+    """Load wide OD CSV (time, OD_1-1..OD_N-N) into a calibrated (T, N, N) TM array in Mbps."""
+    df = pd.read_csv(wide_csv, nrows=max_timesteps)
+    times = df["time"].astype(str).str.strip().tolist()
+    num_routers = len(routers)
+    od_cols = [f"OD_{i}-{j}" for i in range(1, num_routers + 1) for j in range(1, num_routers + 1)]
+    raw_vals = df[od_cols].apply(pd.to_numeric, errors="coerce").fillna(0.0).clip(lower=0.0).to_numpy(dtype=np.float32)
+    tm = raw_vals.reshape(len(df), num_routers, num_routers)
+    for r in range(num_routers):
+        tm[:, r, r] = 0.0
+
+    graph = nx.Graph()
+    for r in routers:
+        graph.add_node(r)
+    for u, v in links:
+        graph.add_edge(u, v)
+    all_sp = dict(nx.all_pairs_shortest_path(graph))
+    sp_edges = {
+        (u, v): [(all_sp[u][v][k], all_sp[u][v][k + 1]) for k in range(len(all_sp[u][v]) - 1)]
+        for u in range(num_routers)
+        for v in range(num_routers)
+        if u != v
+    }
+
+    sample_step = max(1, len(tm) // 200)
+    sampled_max_loads = []
+    for t_mat in tm[::sample_step]:
+        edge_loads: dict[tuple[int, int], float] = {}
+        for (u, v), e_seq in sp_edges.items():
+            d = float(t_mat[u, v])
+            if d > 0.0:
+                for a, b in e_seq:
+                    edge_loads[(a, b)] = edge_loads.get((a, b), 0.0) + d
+        if edge_loads:
+            sampled_max_loads.append(max(edge_loads.values()))
+
+    ref_peak = float(np.percentile(sampled_max_loads, 95)) if sampled_max_loads else 1.0
+    scale_factor = 1.0 if ref_peak <= 1e-8 else (target_peak_util * capacity_mbps) / ref_peak
+    tm = (tm * scale_factor).astype(np.float32)
+    print(f"[RL Data] Built TM from wide CSV {wide_csv.name}: shape={tm.shape}, scale={scale_factor:.6g}")
+    return tm, times, scale_factor
+
+
 def prepare_topology_data(
     topology: str,
     od_state_csv: Path | None = None,
@@ -233,17 +294,36 @@ def prepare_topology_data(
     )
 
     csv_path = od_state_csv or DEFAULT_OD_STATE_CSVS[topo_key]
-    tm, times, _ = build_tm_from_od_state(
-        od_state_csv=csv_path,
-        routers=routers,
-        links=links,
-        capacity_mbps=capacity_mbps,
-        target_peak_util=target_peak_util,
-        max_timesteps=max_timesteps,
-    )
+    if csv_path.exists():
+        tm, times, _ = build_tm_from_od_state(
+            od_state_csv=csv_path,
+            routers=routers,
+            links=links,
+            capacity_mbps=capacity_mbps,
+            target_peak_util=target_peak_util,
+            max_timesteps=max_timesteps,
+        )
+    else:
+        wide_csv = DEFAULT_WIDE_OD_CSVS[topo_key]
+        if not wide_csv.exists() and topo_key == "NSFNET":
+            from fl.prepare_nsfnet_data import generate_nsfnet_datasets
+
+            generate_nsfnet_datasets(capacity_mbps=capacity_mbps)
+        if not wide_csv.exists():
+            raise FileNotFoundError(f"Neither {csv_path} nor {wide_csv} exists for {topo_key}")
+        tm, times, _ = build_tm_from_wide_od_csv(
+            wide_csv=wide_csv,
+            routers=routers,
+            links=links,
+            capacity_mbps=capacity_mbps,
+            target_peak_util=target_peak_util,
+            max_timesteps=max_timesteps,
+        )
 
     tm_npy_path.parent.mkdir(parents=True, exist_ok=True)
     np.save(tm_npy_path, tm)
+    if topo_key == "NSFNET":
+        np.save(PROJECT_ROOT / "data" / "generated" / "traffic_matrices.npy", tm)
     times_json_path.write_text(json.dumps(times), encoding="utf-8")
     print(f"[RL Data] Saved TM: {tm_npy_path} | Timestamps: {len(times)}")
     return topo_json_path, tm_npy_path, times_json_path
@@ -251,14 +331,14 @@ def prepare_topology_data(
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare topology JSON and traffic_matrices.npy from *_od_state.csv")
-    parser.add_argument("--topology", type=str, default="all", choices=["geant", "abilene", "all"])
+    parser.add_argument("--topology", type=str, default="all", choices=["geant", "abilene", "nsfnet", "all"])
     parser.add_argument("--od_state_csv", type=str, default=None, help="Optional path to *_od_state.csv")
     parser.add_argument("--capacity_mbps", type=float, default=100.0)
     parser.add_argument("--target_peak_util", type=float, default=0.85)
     parser.add_argument("--max_timesteps", type=int, default=None)
     args = parser.parse_args()
 
-    targets = ["geant", "abilene"] if args.topology == "all" else [args.topology]
+    targets = ["geant", "abilene", "nsfnet"] if args.topology == "all" else [args.topology]
     for topo in targets:
         prepare_topology_data(
             topology=topo,

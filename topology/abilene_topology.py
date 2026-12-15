@@ -16,12 +16,27 @@ Ryu Controller:
 """
 
 import argparse
+import sys
+from pathlib import Path
 
-from mininet.topo import Topo
-from mininet.net import Mininet
-from mininet.node import RemoteController, OVSSwitch
-from mininet.cli import CLI
-from mininet.log import setLogLevel, info
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from topology.rl_topo_applicator import apply_rl_decisions_to_topology
+
+try:
+    from mininet.cli import CLI
+    from mininet.link import TCLink
+    from mininet.log import info, setLogLevel
+    from mininet.net import Mininet
+    from mininet.node import OVSSwitch, RemoteController
+    from mininet.topo import Topo
+
+    MININET_AVAILABLE = True
+except ImportError:
+    Topo = object  # type: ignore[assignment,misc]
+    MININET_AVAILABLE = False
 
 
 # ============================================================
@@ -104,11 +119,12 @@ class AbileneTopo(Topo):
                 failMode="secure",
             )
 
-        # Create 14 bidirectional inter-router links
+        # Create 14 bidirectional inter-router links (100 Mbps)
         for src, dst in LINKS:
             self.addLink(
                 routers[src],
                 routers[dst],
+                bw=100,
             )
 
         # Create and connect all 11 end hosts
@@ -121,26 +137,46 @@ class AbileneTopo(Topo):
             self.addLink(
                 host,
                 routers[config["router"]],
+                bw=100,
             )
 
 
 # ============================================================
-# 5. START MININET
+# 5. START MININET & APPLY RL ROUTING
 # ============================================================
 
-def run(controller_ip="127.0.0.1", controller_port=6633):
+def run(
+    controller_ip="127.0.0.1",
+    controller_port=6633,
+    apply_rl=True,
+    routing_json=None,
+    headless=False,
+    no_cli=False,
+):
+    if headless or not MININET_AVAILABLE:
+        if not headless and not MININET_AVAILABLE:
+            print("[Abilene] Mininet not installed on this OS; compiling & applying RL rules to topology port map.")
+        return apply_rl_decisions_to_topology(
+            topology_name="abilene",
+            routers=ROUTERS,
+            links=LINKS,
+            hosts=HOSTS,
+            routing_json_path=Path(routing_json) if routing_json else None,
+            net=None,
+        )
+
     topo = AbileneTopo()
 
     net = Mininet(
         topo=topo,
         controller=None,
         switch=OVSSwitch,
+        link=TCLink,
         autoSetMacs=False,
         autoStaticArp=False,
         build=True,
     )
 
-    # Add Ryu Remote Controller
     net.addController(
         "c0",
         controller=RemoteController,
@@ -153,29 +189,34 @@ def run(controller_ip="127.0.0.1", controller_port=6633):
     info(f"*** Inter-router links: {len(LINKS)}\n")
     info(f"*** End hosts: {len(HOSTS)}\n")
 
-    # Start switches, hosts and controller connections
     net.start()
 
-    # Configure default gateways on all 11 end hosts
     info("*** Configuring host default gateways\n")
     for host_name, config in HOSTS.items():
         net.get(host_name).cmd(f"ip route replace default via {config['gateway']}")
 
-    info("*** Default gateways configured for all hosts (h0 - h10)\n")
     info(f"*** Ryu Controller: {controller_ip}:{controller_port}\n")
 
+    if apply_rl:
+        info("*** Applying RL routing decisions onto Abilene OVS routers\n")
+        apply_rl_decisions_to_topology(
+            topology_name="abilene",
+            routers=ROUTERS,
+            links=LINKS,
+            hosts=HOSTS,
+            routing_json_path=Path(routing_json) if routing_json else None,
+            net=net,
+        )
+
     info("\n*** Abilene topology started successfully\n")
-    info("*** Available commands:\n")
-    info("*** nodes | net | links | dump\n")
-    info("*** h0 ip addr | h10 ip addr\n")
-    info("*** h0 ip route | h10 ip route\n")
-
-    # Enter Mininet CLI
-    CLI(net)
-
-    # Stop topology after exiting CLI
-    info("*** Stopping Abilene topology\n")
-    net.stop()
+    try:
+        if no_cli:
+            net.pingAll()
+        else:
+            CLI(net)
+    finally:
+        info("*** Stopping Abilene topology\n")
+        net.stop()
 
 
 # ============================================================
@@ -184,27 +225,25 @@ def run(controller_ip="127.0.0.1", controller_port=6633):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="11-router Abilene Backbone topology."
+        description="11-router Abilene Backbone topology integrated with FL+RL routing."
     )
-
-    parser.add_argument(
-        "--controller",
-        default="127.0.0.1",
-        help="Ryu Controller IP address",
-    )
-
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=6633,
-        help="Ryu OpenFlow port",
-    )
+    parser.add_argument("--controller", default="127.0.0.1", help="Ryu Controller IP address")
+    parser.add_argument("--port", type=int, default=6633, help="Ryu OpenFlow port")
+    parser.add_argument("--apply_rl", action="store_true", default=True, help="Apply RL routing decisions")
+    parser.add_argument("--no_rl", action="store_true", help="Disable applying RL routing rules on startup")
+    parser.add_argument("--routing_json", type=str, default=None, help="Path to abilene_routing_decisions.json")
+    parser.add_argument("--headless", action="store_true", help="Compile & verify RL topology rules without Mininet")
+    parser.add_argument("--no_cli", action="store_true", help="Run pingAll verification and exit without CLI")
 
     args = parser.parse_args()
-
-    setLogLevel("info")
+    if MININET_AVAILABLE and not args.headless:
+        setLogLevel("info")
 
     run(
         controller_ip=args.controller,
         controller_port=args.port,
+        apply_rl=not args.no_rl,
+        routing_json=args.routing_json,
+        headless=args.headless,
+        no_cli=args.no_cli,
     )

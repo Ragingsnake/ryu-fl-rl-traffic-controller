@@ -1,0 +1,216 @@
+{
+  "nodes": [
+    {
+      "id": 0,
+      "label": "r0",
+      "city": "Seattle",
+      "domain": "A"
+    },
+    {
+      "id": 1,
+      "label": "r1",
+      "city": "Palo Alto",
+      "domain": "A"
+    },
+    {
+      "id": 2,
+      "label": "r2",
+      "city": "San Diego",
+      "domain": "A"
+    },
+    {
+      "id": 3,
+      "label": "r3",
+      "city": "Salt Lake City",
+      "domain": "A"
+    },
+    {
+      "id": 4,
+      "label": "r4",
+      "city": "Boulder",
+      "domain": "A"
+    },
+    {
+      "id": 5,
+      "label": "r5",
+      "city": "Lincoln",
+      "domain": "B"
+    },
+    {
+      "id": 6,
+      "label": "r6",
+      "city": "Houston",
+      "domain": "B"
+    },
+    {
+      "id": 7,
+      "label": "r7",
+      "city": "Champaign",
+      "domain": "B"
+    },
+    {
+      "id": 8,
+      "label": "r8",
+      "city": "Ann Arbor",
+      "domain": "B"
+    },
+    {
+      "id": 9,
+      "label": "r9",
+      "city": "Atlanta",
+      "domain": "B"
+    },
+    {
+      "id": 10,
+      "label": "r10",
+      "city": "Pittsburgh",
+      "domain": "C"
+    },
+    {
+      "id": 11,
+      "label": "r11",
+      "city": "Ithaca",
+      "domain": "C"
+    },
+    {
+      "id": 12,
+      "label": "r12",
+      "city": "College Park",
+      "domain": "C"
+    },
+    {
+      "id": 13,
+      "label": "r13",
+      "city": "Princeton",
+      "domain": "C"
+    }
+  ],
+  "links": [
+    {
+      "source": 0,
+      "target": 1,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 0,
+      "target": 2,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 0,
+      "target": 7,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 1,
+      "target": 2,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 1,
+      "target": 3,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 1,
+      "target": 8,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 2,
+      "target": 6,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 3,
+      "target": 4,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 4,
+      "target": 5,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 4,
+      "target": 6,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 5,
+      "target": 7,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 7,
+      "target": 10,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 8,
+      "target": 11,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 8,
+      "target": 13,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 9,
+      "target": 6,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 9,
+      "target": 10,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 10,
+      "target": 11,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 10,
+      "target": 13,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 11,
+      "target": 12,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 12,
+      "target": 13,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    },
+    {
+      "source": 12,
+      "target": 6,
+      "capacity": 100.0,
+      "delay_ms": 5.0
+    }
+  ]
+}

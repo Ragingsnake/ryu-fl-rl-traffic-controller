@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from fl.data_utils import resolve_dataset_dir
 from fl.model import create_model
 
 
@@ -193,7 +194,7 @@ def main():
         "--topology",
         type=str,
         default="GEANT",
-        choices=["GEANT", "Abilene"],
+        choices=["GEANT", "Abilene", "NSFNET"],
         help="Network topology"
     )
 
@@ -215,11 +216,7 @@ def main():
 
     base_path = Path(__file__).resolve().parent.parent
 
-    data_dir = (
-        base_path
-        / "data"
-        / args.topology
-    )
+    data_dir = resolve_dataset_dir(base_path / "data", args.topology)
 
     if args.model_path:
         model_path = Path(args.model_path)

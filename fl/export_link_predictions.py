@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from fl.data_utils import resolve_dataset_dir
 from fl.model import create_model
 
 SEQUENCE_LENGTH = 12
@@ -33,16 +34,19 @@ EPSILON = 1e-8
 CLIENT_RANGES = {
     "GEANT": {1: (1, 7), 2: (8, 15), 3: (16, 23)},
     "ABILENE": {1: (1, 4), 2: (5, 8), 3: (9, 12)},
+    "NSFNET": {1: (1, 5), 2: (6, 10), 3: (11, 14)},
 }
 
 TOPOLOGY_FILES = {
     "GEANT": PROJECT_ROOT / "topology" / "geant_topology.py",
     "ABILENE": PROJECT_ROOT / "topology" / "abilene_topology.py",
+    "NSFNET": PROJECT_ROOT / "topology" / "nsfnet_topology.py",
 }
 
 DEFAULT_RAW_CSVS = {
     "GEANT": PROJECT_ROOT.parent / "Dataset" / "GEANT-OD_pair.csv",
     "ABILENE": PROJECT_ROOT.parent / "Dataset" / "Abilene-OD_pair.csv",
+    "NSFNET": PROJECT_ROOT.parent / "Dataset" / "NSFNET-OD_pair.csv",
 }
 
 CSV_COLUMNS = [
@@ -293,7 +297,7 @@ def export_link_predictions(
     topo_key = topology.upper()
     topo_lower = topology.lower()
 
-    data_root = (data_dir or (PROJECT_ROOT / "data")) / topo_key
+    data_root = resolve_dataset_dir(data_dir or (PROJECT_ROOT / "data"), topo_key)
     if model_path is None:
         model_path = PROJECT_ROOT / "models" / f"fl_global_model_{topo_lower}_fedadam.pt"
     if not model_path.is_absolute():
@@ -465,7 +469,7 @@ def main():
         "--topology",
         type=str,
         default="geant",
-        choices=["geant", "abilene"],
+        choices=["geant", "abilene", "nsfnet"],
         help="Target network topology",
     )
     parser.add_argument(

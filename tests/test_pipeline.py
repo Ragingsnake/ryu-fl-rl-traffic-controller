@@ -27,10 +27,12 @@ def test_run_topology_pipeline_invokes_expected_steps(tmp_path, monkeypatch):
             force_prepare=True,
         )
 
-    assert len(commands) == 6
+    assert len(commands) == 7
     assert "fl/train_fl.py" in commands[0][1][1]
     assert "fl/evaluate_fl.py" in commands[1][1][1]
     assert "fl/export_link_predictions.py" in commands[2][1][1]
     assert "rl/prepare_rl_data.py" in commands[3][1][1]
     assert "rl/train_rl.py" in commands[4][1][1]
     assert "rl/predict_routes.py" in commands[5][1][1]
+    assert "topology/geant_topology.py" in commands[6][1][1]
+

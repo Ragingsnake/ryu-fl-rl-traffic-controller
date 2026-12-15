@@ -49,6 +49,7 @@ def run_topology_pipeline(
     managed_only: bool = False,
     fl_model_path_override: Path | None = None,
     rl_model_path_override: Path | None = None,
+    emulate_mininet: bool = False,
 ) -> None:
     topo_lower = topology.lower()
     topo_upper = topology.upper()
@@ -58,6 +59,18 @@ def run_topology_pipeline(
     pred_csv_path = PROJECT_ROOT / "results" / "predictions" / topo_upper / "predicted_link_metrics.csv"
     topo_json_path = PROJECT_ROOT / "data" / f"{topo_lower}_topology.json"
     tm_npy_path = PROJECT_ROOT / "data" / "generated" / f"{topo_lower}_traffic_matrices.npy"
+
+    # Step 0 (NSFNET only): Ensure FL client NPZ datasets & raw OD CSV exist
+    if topo_lower == "nsfnet":
+        nsfnet_c1 = PROJECT_ROOT / "data" / "NSFNET" / "client_1.npz"
+        if force_prepare or not nsfnet_c1.exists():
+            cmd_prep_nsfnet = [
+                sys.executable,
+                "fl/prepare_nsfnet_data.py",
+                "--capacity_mbps",
+                str(capacity_mbps),
+            ]
+            run_step(cmd_prep_nsfnet, "[NSFNET] Step 0: Generate NSFNET FL Client Datasets")
 
     # Step 1: FL Clients local training + FL Server aggregation
     cmd_fl = [
@@ -76,11 +89,12 @@ def run_topology_pipeline(
 
     # Step 2: Evaluate Global FL Model
     if not skip_fl_eval:
+        eval_topo_map = {"geant": "GEANT", "abilene": "Abilene", "nsfnet": "NSFNET"}
         cmd_eval_fl = [
             sys.executable,
             "fl/evaluate_fl.py",
             "--topology",
-            "GEANT" if topo_lower == "geant" else "Abilene",
+            eval_topo_map[topo_lower],
             "--model_path",
             str(fl_model_path),
         ]
@@ -152,6 +166,18 @@ def run_topology_pipeline(
         cmd_routes.append("--include_all_pairs")
     run_step(cmd_routes, f"[{topo_upper}] Step 6: Export RL Routing Decisions")
 
+    # Step 7: Apply RL Routing Decisions onto Topology (abilene/geant/nsfnet_topology.py)
+    cmd_apply_topo = [
+        sys.executable,
+        f"topology/{topo_lower}_topology.py",
+        "--apply_rl",
+    ]
+    if emulate_mininet:
+        cmd_apply_topo.append("--no_cli")
+    else:
+        cmd_apply_topo.append("--headless")
+    run_step(cmd_apply_topo, f"[{topo_upper}] Step 7: Apply RL Decisions to Topology")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -161,7 +187,7 @@ def main() -> None:
         "--topology",
         type=str,
         default="geant",
-        choices=["geant", "abilene", "all"],
+        choices=["geant", "abilene", "nsfnet", "all"],
         help="Target topology (default: geant)",
     )
     parser.add_argument(
@@ -181,6 +207,11 @@ def main() -> None:
     parser.add_argument("--fl_model_path", type=str, default=None, help="Optional override path for FL checkpoint")
     parser.add_argument("--rl_model_path", type=str, default=None, help="Optional override path for RL checkpoint")
     parser.add_argument(
+        "--emulate_mininet",
+        action="store_true",
+        help="Boot live Mininet + OVS switches when applying RL decisions (requires Linux root + Mininet)",
+    )
+    parser.add_argument(
         "--quick",
         action="store_true",
         help="Quick verification mode (2 FL rounds, 2048 RL timesteps)",
@@ -194,7 +225,7 @@ def main() -> None:
     fl_rounds = 2 if args.quick else args.fl_rounds
     rl_timesteps = 2048 if args.quick else args.rl_timesteps
 
-    targets = ["geant", "abilene"] if args.topology == "all" else [args.topology]
+    targets = ["abilene", "nsfnet", "geant"] if args.topology == "all" else [args.topology]
 
     print("=" * 60)
     print("END-TO-END FL -> RL ROUTING PIPELINE")
@@ -220,6 +251,7 @@ def main() -> None:
             managed_only=args.managed_only,
             fl_model_path_override=Path(args.fl_model_path) if args.fl_model_path else None,
             rl_model_path_override=Path(args.rl_model_path) if args.rl_model_path else None,
+            emulate_mininet=args.emulate_mininet,
         )
 
     total_duration = time.time() - total_start

@@ -17,17 +17,32 @@ Ryu Controller:
 
 import argparse
 import os
-import time
+import sys
 import threading
+import time
+from pathlib import Path
 
-from mininet.topo import Topo
-from mininet.net import Mininet
-from mininet.node import RemoteController, OVSSwitch
-from mininet.link import TCLink
-from mininet.cli import CLI
-from mininet.log import setLogLevel, info
-from delay_loss_monitor import DelayLossMonitor
-from traffic_generator import TrafficGenerator
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from topology.rl_topo_applicator import apply_rl_decisions_to_topology
+
+try:
+    from mininet.cli import CLI
+    from mininet.link import TCLink
+    from mininet.log import info, setLogLevel
+    from mininet.net import Mininet
+    from mininet.node import OVSSwitch, RemoteController
+    from mininet.topo import Topo
+    from topology.delay_loss_monitor import DelayLossMonitor
+    from topology.traffic_generator import TrafficGenerator
+
+    MININET_AVAILABLE = True
+except ImportError:
+    CLI = object  # type: ignore[assignment,misc]
+    Topo = object  # type: ignore[assignment,misc]
+    MININET_AVAILABLE = False
 
 
 
@@ -195,10 +210,31 @@ class NSFNETTopo(Topo):
 
 
 # ============================================================
-# 5. START MININET
+# 5. START MININET & APPLY RL ROUTING
 # ============================================================
 
-def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", duration=120):
+def run(
+    controller_ip="127.0.0.1",
+    controller_port=6633,
+    scenario="normal",
+    duration=120,
+    apply_rl=True,
+    routing_json=None,
+    headless=False,
+    no_cli=False,
+):
+    if headless or not MININET_AVAILABLE:
+        if not headless and not MININET_AVAILABLE:
+            print("[NSFNET] Mininet not installed on this OS; compiling & applying RL rules to topology port map.")
+        return apply_rl_decisions_to_topology(
+            topology_name="nsfnet",
+            routers=ROUTERS,
+            links=LINKS,
+            hosts=HOSTS,
+            routing_json_path=Path(routing_json) if routing_json else None,
+            net=None,
+        )
+
     topo = NSFNETTopo()
 
     net = Mininet(
@@ -211,7 +247,6 @@ def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", dura
         build=True,
     )
 
-    # Add Ryu Remote Controller
     net.addController(
         "c0",
         controller=RemoteController,
@@ -219,34 +254,29 @@ def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", dura
         port=int(controller_port),
     )
 
-    info("\n*** Starting Abilene topology\n")
+    info("\n*** Starting NSFNET topology\n")
     info(f"*** Routers: {len(ROUTERS)}\n")
     info(f"*** Inter-router links: {len(LINKS)}\n")
     info(f"*** End hosts: {len(HOSTS)}\n")
 
-    # Start switches, hosts and controller connections
     net.start()
 
-    # Lấy danh sách tất cả host
-    hosts = net.hosts
-
-    # Configure default gateways
-    info("*** Configuring host default gateways\n")
-
-    for host_name, config in HOSTS.items():
-        net.get(host_name).cmd(
-            f"ip route replace default via {config['gateway']}"
-        )
-
-    info("*** Default gateways configured\n")
-
-    # Configure default gateways on all 11 end hosts
     info("*** Configuring host default gateways\n")
     for host_name, config in HOSTS.items():
         net.get(host_name).cmd(f"ip route replace default via {config['gateway']}")
 
-    info("*** Default gateways configured for all hosts (h0 - h10)\n")
     info(f"*** Ryu Controller: {controller_ip}:{controller_port}\n")
+
+    if apply_rl:
+        info("*** Applying RL routing decisions onto NSFNET OVS routers\n")
+        apply_rl_decisions_to_topology(
+            topology_name="nsfnet",
+            routers=ROUTERS,
+            links=LINKS,
+            hosts=HOSTS,
+            routing_json_path=Path(routing_json) if routing_json else None,
+            net=net,
+        )
 
     delay_loss_monitor = DelayLossMonitor(
         net=net,
@@ -260,37 +290,35 @@ def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", dura
         controller_ip=controller_ip,
         controller_port=9999
     )
-    
-    # Initialize Traffic Generator
+
     traffic = TrafficGenerator(
         net=net,
-
         flows=[
-            ("h0", "h10"),
-            ("h1", "h9"),
-            ("h2", "h8"),
-            ("h3", "h7"),
-            ("h4", "h6"),
+            ("h0", "h13"),
+            ("h1", "h12"),
+            ("h2", "h11"),
+            ("h3", "h10"),
+            ("h4", "h9"),
         ],
-
         base_rate="10M",
         max_rate="25M",
         spike_rate="35M",
-
         link_to_fail=("r0", "r1"),
         link_down_seconds=30
     )
 
     try:
-        info("*** Starting Mininet CLI\n")
-        MonitorCLI(
-            net,
-            delay_loss_monitor,
-            traffic,
-            scenario,
-            duration
-        )
-
+        if no_cli:
+            net.pingAll()
+        else:
+            info("*** Starting Mininet CLI\n")
+            MonitorCLI(
+                net,
+                delay_loss_monitor,
+                traffic,
+                scenario,
+                duration
+            )
     finally:
         delay_loss_monitor.stop()
         traffic.stop()
@@ -304,43 +332,34 @@ def run(controller_ip="127.0.0.1", controller_port=6633, scenario="normal", dura
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="11-router Abilene Backbone topology."
+        description="14-router NSFNET Backbone topology integrated with FL+RL routing."
     )
-    
     parser.add_argument(
         "--scenario",
         choices=["normal", "gradual", "spike", "link_failure"],
         default="normal",
         help="Traffic generation scenario"
     )
-    
-    parser.add_argument(
-        "--duration",
-        type=int,
-        default=120,
-        help="Traffic duration in seconds"
-    )
-
-    parser.add_argument(
-        "--controller",
-        default="127.0.0.1",
-        help="Ryu Controller IP address",
-    )
-
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=6633,
-        help="Ryu OpenFlow port",
-    )
+    parser.add_argument("--duration", type=int, default=120, help="Traffic duration in seconds")
+    parser.add_argument("--controller", default="127.0.0.1", help="Ryu Controller IP address")
+    parser.add_argument("--port", type=int, default=6633, help="Ryu OpenFlow port")
+    parser.add_argument("--apply_rl", action="store_true", default=True, help="Apply RL routing decisions")
+    parser.add_argument("--no_rl", action="store_true", help="Disable applying RL routing rules on startup")
+    parser.add_argument("--routing_json", type=str, default=None, help="Path to nsfnet_routing_decisions.json")
+    parser.add_argument("--headless", action="store_true", help="Compile & verify RL topology rules without Mininet")
+    parser.add_argument("--no_cli", action="store_true", help="Run pingAll verification and exit without CLI")
 
     args = parser.parse_args()
-
-    setLogLevel("info")
+    if MININET_AVAILABLE and not args.headless:
+        setLogLevel("info")
 
     run(
         controller_ip=args.controller,
         controller_port=args.port,
         scenario=args.scenario,
-        duration=args.duration
+        duration=args.duration,
+        apply_rl=not args.no_rl,
+        routing_json=args.routing_json,
+        headless=args.headless,
+        no_cli=args.no_cli,
     )

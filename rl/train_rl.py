@@ -71,11 +71,19 @@ def main():
     topo = args.topology.lower()
     if topo == "nsfnet":
         topo_path = "data/nsfnet_topology.json"
-        tm_path = "data/generated/traffic_matrices.npy"
+        tm_path = (
+            "data/generated/nsfnet_traffic_matrices.npy"
+            if os.path.exists("data/generated/nsfnet_traffic_matrices.npy")
+            else "data/generated/traffic_matrices.npy"
+        )
         domain_data_dir = "data/preprocessed"
         default_num_managed = 20
-        default_fl = "models/fl_global_model.pt"
-        default_rl = os.path.join(args.model_dir, "ppo_agent.zip")
+        default_fl = (
+            "models/fl_global_model_nsfnet_fedadam.pt"
+            if os.path.exists("models/fl_global_model_nsfnet_fedadam.pt")
+            else "models/fl_global_model.pt"
+        )
+        default_rl = os.path.join(args.model_dir, "ppo_agent_nsfnet.zip")
     elif topo == "geant":
         topo_path = "data/geant_topology.json"
         tm_path = "data/generated/geant_traffic_matrices.npy"

@@ -45,16 +45,15 @@ class UniversalRouterController(app_manager.RyuApp):
             f"10.0.{i}.2": f"h{i}"
             for i in range(32)
         }
-        self.rl_routing_json = os.environ.get(
-            "RL_ROUTING_JSON",
-            os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                "..",
-                "results",
-                "routing",
-                "geant_routing_decisions.json",
-            ),
+        self.name_to_host_ip = {v: k for k, v in self.host_ip_to_name.items()}
+        self.routing_dir = os.path.abspath(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "routing")
         )
+        self.rl_routing_json_env = os.environ.get("RL_ROUTING_JSON")
+        self.rl_routes_cache = {}
+        self.rl_link_weights = {}
+        self._rl_last_mtime = 0.0
+        self._rl_last_path = None
 
         # Learned hosts: {ip: {"mac": mac, "dpid": dpid, "port": port}}
         self.hosts = {}
@@ -129,6 +128,7 @@ class UniversalRouterController(app_manager.RyuApp):
         self.stats_thread = hub.spawn(self._monitor_ports)
         self.delay_loss_thread = hub.spawn(self._receive_delay_loss)
         self.rl_metrics_thread = hub.spawn(self._write_rl_metrics_loop)
+        self.rl_sync_thread = hub.spawn(self._rl_route_sync_loop)
 
     def _topology_sync_loop(self):
         """Refresh the discovered switch/link topology every 2 seconds."""
@@ -466,8 +466,9 @@ class UniversalRouterController(app_manager.RyuApp):
         for link in links:
             src = link.src.dpid
             dst = link.dst.dpid
-            # Store output port and default link metric (weight=1) for routing algorithms
-            self.net.add_edge(src, dst, port=link.src.port_no, weight=1)
+            w = self.rl_link_weights.get((src, dst), 1.0)
+            # Store output port and RL/FL-informed link metric for routing algorithms
+            self.net.add_edge(src, dst, port=link.src.port_no, weight=w)
 
         new_nodes = self.net.number_of_nodes()
         new_edges = self.net.number_of_edges()
@@ -659,28 +660,127 @@ class UniversalRouterController(app_manager.RyuApp):
     # ============================================================
     # 5. ROUTING ALGORITHM (DIJKSTRA / CUSTOMIZABLE)
     # ============================================================
+    def _resolve_rl_routing_json(self):
+        """Auto-detect routing JSON matching the active topology switch count (11/14/23)."""
+        if self.rl_routing_json_env:
+            return self.rl_routing_json_env
+        n_sw = len(self.datapaths) or self.net.number_of_nodes()
+        if n_sw == 11:
+            fname = "abilene_routing_decisions.json"
+        elif n_sw == 14:
+            fname = "nsfnet_routing_decisions.json"
+        else:
+            fname = "geant_routing_decisions.json"
+        return os.path.join(self.routing_dir, fname)
+
+    def _reload_rl_decisions_if_changed(self):
+        """Reload RL routes and link weights when the JSON file changes on disk."""
+        json_path = self._resolve_rl_routing_json()
+        if not json_path or not os.path.exists(json_path):
+            return False
+        try:
+            mtime = os.path.getmtime(json_path)
+            if json_path == self._rl_last_path and mtime <= self._rl_last_mtime:
+                return False
+            with open(json_path, encoding="utf-8") as f:
+                data = json.load(f)
+            self.rl_routes_cache = data.get("routes", {})
+            weights = {}
+            for link_key, w_val in data.get("link_weights", {}).items():
+                parts = str(link_key).split("-")
+                if len(parts) == 2 and parts[0].startswith("r") and parts[1].startswith("r"):
+                    u_dpid = int(parts[0][1:]) + 1
+                    v_dpid = int(parts[1][1:]) + 1
+                    weights[(u_dpid, v_dpid)] = max(float(w_val), 0.1)
+                    weights[(v_dpid, u_dpid)] = max(float(w_val), 0.1)
+            self.rl_link_weights = weights
+            for (u_dpid, v_dpid), w_val in weights.items():
+                if self.net.has_edge(u_dpid, v_dpid):
+                    self.net[u_dpid][v_dpid]["weight"] = w_val
+            self._rl_last_mtime = mtime
+            self._rl_last_path = json_path
+            self.logger.info(
+                "[RL Sync] Loaded %d routes & %d link weights from %s",
+                len(self.rl_routes_cache),
+                len(weights) // 2,
+                os.path.basename(json_path),
+            )
+            return True
+        except Exception as e:
+            self.logger.warning("[RL Routing] Failed to reload %s: %s", json_path, e)
+            return False
+
+    def _rl_route_sync_loop(self):
+        """Periodically sync RL routing decisions and push flow mods for learned hosts."""
+        while True:
+            hub.sleep(5)
+            if self._reload_rl_decisions_if_changed():
+                self._push_proactive_rl_flows()
+
+    def _push_proactive_rl_flows(self):
+        """Proactively install/update OpenFlow rules for learned host pairs in RL table."""
+        installed = 0
+        for pair_key, router_ids in self.rl_routes_cache.items():
+            if "->" not in pair_key or len(router_ids) < 2:
+                continue
+            src_h, dst_h = pair_key.split("->", 1)
+            src_ip = self.name_to_host_ip.get(src_h)
+            dst_ip = self.name_to_host_ip.get(dst_h)
+            if not src_ip or not dst_ip or src_ip not in self.hosts or dst_ip not in self.hosts:
+                continue
+            dpid_path = [int(r) + 1 for r in router_ids]
+            if all(
+                dpid_path[i] in self.datapaths and self.net.has_edge(dpid_path[i], dpid_path[i + 1])
+                for i in range(len(dpid_path) - 1)
+            ) and dpid_path[-1] in self.datapaths:
+                self._install_path_flows(src_ip, dst_ip, dpid_path, priority=20, idle_timeout=120)
+                installed += 1
+        if installed:
+            self.logger.info("[RL Sync] Proactively pushed %d end-to-end RL routes to switches", installed)
+
     def _lookup_rl_path(self, src_ip, dst_ip):
         """Return RL-selected DPID path if routing JSON exists and hops are active."""
-        if not self.rl_routing_json or not os.path.exists(self.rl_routing_json):
-            return None
+        self._reload_rl_decisions_if_changed()
         src_host = self.host_ip_to_name.get(src_ip)
         dst_host = self.host_ip_to_name.get(dst_ip)
         if not src_host or not dst_host:
             return None
-        try:
-            with open(self.rl_routing_json, encoding="utf-8") as f:
-                data = json.load(f)
-            router_ids = data.get("routes", {}).get(f"{src_host}->{dst_host}")
-            if not router_ids or len(router_ids) < 2:
-                return None
-            dpid_path = [int(r) + 1 for r in router_ids]
-            for i in range(len(dpid_path) - 1):
-                if not self.net.has_edge(dpid_path[i], dpid_path[i + 1]):
-                    return None
-            return dpid_path
-        except Exception as e:
-            self.logger.warning("[RL Routing] Failed to read %s: %s", self.rl_routing_json, e)
+        router_ids = self.rl_routes_cache.get(f"{src_host}->{dst_host}")
+        if not router_ids or len(router_ids) < 2:
             return None
+        dpid_path = [int(r) + 1 for r in router_ids]
+        for i in range(len(dpid_path) - 1):
+            if not self.net.has_edge(dpid_path[i], dpid_path[i + 1]):
+                return None
+        return dpid_path
+
+    def _install_path_flows(self, src_ip, dst_ip, path, priority=10, idle_timeout=60):
+        dst_info = self.hosts[dst_ip]
+        dst_dpid = dst_info["dpid"]
+
+        for i in range(len(path)):
+            curr_dpid = path[i]
+            dp = self.datapaths[curr_dpid]
+            parser = dp.ofproto_parser
+
+            if curr_dpid == dst_dpid:
+                out_port = dst_info["port"]
+                actions = [
+                    parser.OFPActionSetField(eth_src=self.ROUTER_MAC),
+                    parser.OFPActionSetField(eth_dst=dst_info["mac"]),
+                    parser.OFPActionOutput(out_port),
+                ]
+            else:
+                next_dpid = path[i + 1]
+                out_port = self.net[curr_dpid][next_dpid]["port"]
+                actions = [parser.OFPActionOutput(out_port)]
+
+            match = parser.OFPMatch(
+                eth_type=ether_types.ETH_TYPE_IP,
+                ipv4_src=src_ip,
+                ipv4_dst=dst_ip,
+            )
+            self.add_flow(dp, priority=priority, match=match, actions=actions, idle_timeout=idle_timeout)
 
     def install_shortest_path(self, src_ip, dst_ip, msg):
         src_info = self.hosts[src_ip]
@@ -690,9 +790,9 @@ class UniversalRouterController(app_manager.RyuApp):
         dst_dpid = dst_info['dpid']
 
         path = self._lookup_rl_path(src_ip, dst_ip)
+        is_rl = path is not None
         if path is None:
             try:
-                # Compute shortest path using edge 'weight' (can be swapped with Bellman-Ford, A*, etc.)
                 path = nx.shortest_path(self.net, source=src_dpid, target=dst_dpid, weight='weight')
             except nx.NetworkXNoPath:
                 self.logger.warning(f"[No Path] No route found from r{src_dpid-1} to r{dst_dpid-1}")
@@ -701,31 +801,13 @@ class UniversalRouterController(app_manager.RyuApp):
         else:
             self.logger.info(f"[Route Installed - RL] {src_ip} -> {dst_ip} | Path: {[f'r{n-1}' for n in path]}")
 
-        # Install flow rules on each router along the computed path
-        for i in range(len(path)):
-            curr_dpid = path[i]
-            dp = self.datapaths[curr_dpid]
-            parser = dp.ofproto_parser
-
-            if curr_dpid == dst_dpid:
-                # Egress router: rewrite Ethernet MACs for destination host and forward to host port
-                out_port = dst_info['port']
-                actions = [
-                    parser.OFPActionSetField(eth_src=self.ROUTER_MAC),
-                    parser.OFPActionSetField(eth_dst=dst_info['mac']),
-                    parser.OFPActionOutput(out_port)
-                ]
-            else:
-                # Transit router: forward packet to the next hop router along the path
-                next_dpid = path[i + 1]
-                out_port = self.net[curr_dpid][next_dpid]['port']
-                actions = [parser.OFPActionOutput(out_port)]
-
-            match = parser.OFPMatch(
-                eth_type=ether_types.ETH_TYPE_IP,
-                ipv4_dst=dst_ip
-            )
-            self.add_flow(dp, priority=10, match=match, actions=actions, idle_timeout=60)
+        self._install_path_flows(
+            src_ip,
+            dst_ip,
+            path,
+            priority=20 if is_rl else 10,
+            idle_timeout=120 if is_rl else 60,
+        )
 
         # Immediately forward the current packet out of the ingress router
         first_dp = self.datapaths[src_dpid]
