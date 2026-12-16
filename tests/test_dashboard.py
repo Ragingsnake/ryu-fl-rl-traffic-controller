@@ -7,7 +7,12 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from dashboard.server import build_dashboard_payload, create_dashboard_server, load_topology_spec
+from dashboard.server import (
+    _build_dataset_baseline,
+    build_dashboard_payload,
+    create_dashboard_server,
+    load_topology_spec,
+)
 from dashboard.state_writer import (
     read_live_state,
     record_fl_round,
@@ -132,8 +137,52 @@ def test_dashboard_http_endpoints_and_payload() -> None:
                 assert r_state.status == 200
                 s_json = json.loads(r_state.read().decode("utf-8"))
                 assert s_json["topology"] == topo
+                assert "server_host" in s_json
                 assert len(s_json["network"]["links"]) > 0
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_dataset_baseline_populates_non_zero_traffic_when_results_empty() -> None:
+    for topo in ("abilene", "nsfnet", "geant"):
+        spec = load_topology_spec(topo)
+        links, routing = _build_dataset_baseline(topo, spec)
+        assert len(links) == len(spec["links"])
+        assert any(lk["load_mbps"] > 0.0 for lk in links)
+        assert routing["available"] is True
+        assert len(routing["flows"]) > 0
+
+        payload = build_dashboard_payload(requested_topology=topo, requested_source="baseline")
+        assert payload["active_source"] == "dataset_baseline"
+        assert payload["network"]["kpis"]["mlu"] > 0.0
+
+
+def test_permission_error_on_primary_state_falls_back_to_temp(tmp_path: Path, monkeypatch) -> None:
+    fallback_file = tmp_path / "fallback_live_state.json"
+    monkeypatch.setattr("dashboard.state_writer.FALLBACK_STATE_PATH", fallback_file)
+
+    orig_open = open
+
+    def fake_open(file, mode="r", *args, **kwargs):
+        if "w" in mode and "dashboard_live_state" in str(file) and "fallback" not in str(file):
+            raise PermissionError("Simulated root-owned results directory")
+        return orig_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    record_fl_round(
+        topology="abilene",
+        strategy="fedadam",
+        current_round=0,
+        total_rounds=10,
+        mean_val_loss=12.345,
+        client_losses=[11.0, 12.0, 14.035],
+        reset_history=True,
+    )
+    assert fallback_file.exists()
+    state = read_live_state()
+    assert state["topology"] == "abilene"
+    assert state["fl"]["abilene"]["history"][0]["round"] == 0
+    assert state["fl"]["abilene"]["history"][0]["mean_val_loss"] == 12.345
+

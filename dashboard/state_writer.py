@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -16,6 +17,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = PROJECT_ROOT / "results"
 STATE_FILE_PATH = RESULTS_DIR / "dashboard_live_state.json"
 SERVER_LOG_PATH = RESULTS_DIR / "dashboard_server.log"
+FALLBACK_STATE_PATH = Path(tempfile.gettempdir()) / "ryu_fl_rl_dashboard_live_state.json"
+FALLBACK_LOG_PATH = Path(tempfile.gettempdir()) / "ryu_fl_rl_dashboard_server.log"
+_WARNED_PERMISSION = False
 
 
 def _restore_sudo_ownership(*paths: Path) -> None:
@@ -39,8 +43,7 @@ def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def read_live_state(state_path: Path | None = None) -> dict[str, Any]:
-    path = Path(state_path) if state_path else STATE_FILE_PATH
+def _read_single_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
@@ -51,20 +54,44 @@ def read_live_state(state_path: Path | None = None) -> dict[str, Any]:
         return {}
 
 
+def read_live_state(state_path: Path | None = None) -> dict[str, Any]:
+    if state_path is not None:
+        return _read_single_json(Path(state_path))
+
+    primary = _read_single_json(STATE_FILE_PATH)
+    fallback = _read_single_json(FALLBACK_STATE_PATH)
+    if primary and fallback:
+        return primary if float(primary.get("updated_ts", 0.0)) >= float(fallback.get("updated_ts", 0.0)) else fallback
+    return primary or fallback
+
+
 def _write_live_state(state: dict[str, Any], state_path: Path | None = None) -> None:
-    path = Path(state_path) if state_path else STATE_FILE_PATH
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        state["updated_at"] = _now_iso()
-        state["updated_ts"] = round(time.time(), 3)
-        tmp_path = path.with_suffix(f".{os.getpid()}.tmp")
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, path)
-        _restore_sudo_ownership(path.parent, path)
-    except OSError:
-        # Never crash training if state file cannot be written momentarily
-        pass
+    global _WARNED_PERMISSION
+    target_paths = [Path(state_path)] if state_path is not None else [STATE_FILE_PATH, FALLBACK_STATE_PATH]
+    state["updated_at"] = _now_iso()
+    state["updated_ts"] = round(time.time(), 3)
+
+    for idx, path in enumerate(target_paths):
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_suffix(f".{os.getpid()}.tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, path)
+            _restore_sudo_ownership(path.parent, path)
+            return
+        except PermissionError:
+            if idx == 0 and state_path is None and not _WARNED_PERMISSION:
+                _WARNED_PERMISSION = True
+                print(
+                    f"[Dashboard] Cảnh báo: Không có quyền ghi vào {path} (có thể thư mục results/ thuộc quyền root). "
+                    f"Đang tự động chuyển state sang {FALLBACK_STATE_PATH}. "
+                    f"Khuyến nghị chạy: sudo chown -R $USER:$USER {RESULTS_DIR}",
+                    flush=True,
+                )
+            continue
+        except OSError:
+            continue
 
 
 def update_pipeline_status(
@@ -119,7 +146,7 @@ def record_fl_round(
             if val is not None:
                 normalized_clients[str(k)] = round(float(val), 6)
 
-    if current_round > 0 and mean_val_loss is not None:
+    if current_round >= 0 and mean_val_loss is not None:
         entry = {
             "round": int(current_round),
             "mean_val_loss": round(float(mean_val_loss), 6),
@@ -245,8 +272,11 @@ def ensure_dashboard_running(
     if not server_script.exists():
         return False, local_url_with_topo
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    _restore_sudo_ownership(RESULTS_DIR)
+    try:
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        _restore_sudo_ownership(RESULTS_DIR)
+    except OSError:
+        pass
 
     cmd = [
         sys.executable,
@@ -274,9 +304,14 @@ def ensure_dashboard_running(
     else:
         popen_kwargs["start_new_session"] = True
 
+    active_log_path = SERVER_LOG_PATH
     try:
-        log_handle = open(SERVER_LOG_PATH, "a", encoding="utf-8")
-        _restore_sudo_ownership(SERVER_LOG_PATH)
+        try:
+            log_handle = open(SERVER_LOG_PATH, "a", encoding="utf-8")
+            _restore_sudo_ownership(SERVER_LOG_PATH)
+        except PermissionError:
+            active_log_path = FALLBACK_LOG_PATH
+            log_handle = open(FALLBACK_LOG_PATH, "a", encoding="utf-8")
         popen_kwargs["stdout"] = log_handle
         popen_kwargs["stderr"] = log_handle
         subprocess.Popen(cmd, **popen_kwargs)
@@ -309,7 +344,7 @@ def ensure_dashboard_running(
                     pass
     else:
         print(
-            f"[Dashboard] Warning: Server chưa phản hồi trên cổng {port} (kiểm tra {SERVER_LOG_PATH}).",
+            f"[Dashboard] Warning: Server chưa phản hồi trên cổng {port} (kiểm tra {active_log_path}).",
             flush=True,
         )
 

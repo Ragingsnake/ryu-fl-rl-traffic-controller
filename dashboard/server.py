@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import argparse
 import ast
+import collections
 import csv
 import io
 import json
 import math
 import os
+import platform
+import socket
 import sys
 import time
 import urllib.parse
@@ -98,6 +101,14 @@ TOPOLOGY_COORDS: dict[str, dict[int, tuple[float, float]]] = {
 }
 
 _TOPOLOGY_CACHE: dict[str, dict[str, Any]] = {}
+_BASELINE_CACHE: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+_SERVER_HOST_LABEL = f"{socket.gethostname()} ({platform.system()})"
+
+CLIENT_OD_RANGES: dict[str, dict[int, tuple[int, int]]] = {
+    "geant": {1: (1, 7), 2: (8, 15), 3: (16, 23)},
+    "abilene": {1: (1, 4), 2: (5, 8), 3: (9, 12)},
+    "nsfnet": {1: (1, 5), 2: (6, 10), 3: (11, 14)},
+}
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -240,12 +251,229 @@ def load_topology_spec(topology: str) -> dict[str, Any]:
     return spec
 
 
+def _bfs_shortest_path(adj: dict[int, list[int]], src: int, dst: int) -> list[int]:
+    if src == dst:
+        return [src]
+    queue: collections.deque[list[int]] = collections.deque([[src]])
+    visited = {src}
+    while queue:
+        path = queue.popleft()
+        last = path[-1]
+        for nxt in adj.get(last, []):
+            if nxt == dst:
+                return path + [nxt]
+            if nxt not in visited:
+                visited.add(nxt)
+                queue.append(path + [nxt])
+    return []
+
+
+def _resolve_case_insensitive_dir(parent: Path, name: str) -> Path | None:
+    direct = parent / name
+    if direct.exists():
+        return direct
+    if not parent.exists():
+        return None
+    target_lower = name.lower()
+    for child in parent.iterdir():
+        if child.is_dir() and child.name.lower() == target_lower:
+            return child
+    return None
+
+
+def _build_dataset_baseline(topo: str, spec: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """
+    Build empirical baseline link metrics & OSPF host-to-host routes directly from
+    git-tracked data/<TOPO>/client_{1,2,3}.npz when results/ has not been generated yet.
+    """
+    topo_l = topo.lower()
+    if topo_l in _BASELINE_CACHE:
+        return _BASELINE_CACHE[topo_l]
+
+    empty_routing: dict[str, Any] = {
+        "available": False,
+        "timestamp": None,
+        "ospf_mlu": None,
+        "rl_mlu": None,
+        "mlu_delta_pct": None,
+        "rerouted_count": 0,
+        "total_routes": 0,
+        "flows": [],
+    }
+
+    try:
+        import numpy as np
+    except ImportError:
+        return [], empty_routing
+
+    data_dir = _resolve_case_insensitive_dir(PROJECT_ROOT / "data", topo_l)
+    if data_dir is None:
+        return [], empty_routing
+
+    client_ranges = CLIENT_OD_RANGES.get(topo_l)
+    if not client_ranges:
+        return [], empty_routing
+
+    num_od_nodes = max(end for _, end in client_ranges.values())
+    f_tm = num_od_nodes * num_od_nodes
+    merged_last = np.zeros((num_od_nodes, num_od_nodes), dtype=np.float64)
+    merged_samples: list[np.ndarray] = []
+
+    for cid, (s_1, e_1) in client_ranges.items():
+        npz_path = data_dir / f"client_{cid}.npz"
+        if not npz_path.exists():
+            return [], empty_routing
+        try:
+            with np.load(npz_path) as arr:
+                key = "y_test" if "y_test" in arr else ("y_val" if "y_val" in arr else "y_train")
+                y_mat = arr[key]
+                if y_mat.ndim != 2 or y_mat.shape[1] < f_tm or len(y_mat) == 0:
+                    return [], empty_routing
+                tm_slice = np.maximum(y_mat[:, :f_tm], 0.0).reshape(-1, num_od_nodes, num_od_nodes)
+                s_idx, e_idx = s_1 - 1, e_1
+                merged_last[s_idx:e_idx, :] = tm_slice[-1, s_idx:e_idx, :]
+                if not merged_samples:
+                    step = max(1, len(tm_slice) // 25)
+                    merged_samples = [np.zeros((num_od_nodes, num_od_nodes), dtype=np.float64) for _ in range(0, len(tm_slice), step)]
+                step = max(1, len(tm_slice) // 25)
+                for k_i, t_i in enumerate(range(0, len(tm_slice), step)):
+                    if k_i < len(merged_samples):
+                        merged_samples[k_i][s_idx:e_idx, :] = tm_slice[t_i, s_idx:e_idx, :]
+        except Exception:
+            return [], empty_routing
+
+    adj: dict[int, list[int]] = {int(r): [] for r in spec["routers"]}
+    for u, v in spec["links"]:
+        adj.setdefault(int(u), []).append(int(v))
+        adj.setdefault(int(v), []).append(int(u))
+    for r in adj:
+        adj[r].sort()
+
+    num_routers = len(spec["routers"])
+
+    def to_router(idx: int) -> int:
+        return idx if idx < num_routers else (1 if num_routers > 1 else 0)
+
+    sp_nodes: dict[tuple[int, int], list[int]] = {}
+    for r_u in sorted(spec["routers"]):
+        for r_v in sorted(spec["routers"]):
+            if r_u != r_v:
+                sp_nodes[(r_u, r_v)] = _bfs_shortest_path(adj, r_u, r_v)
+
+    def route_tm(tm_2d: Any) -> dict[tuple[int, int], float]:
+        loads: dict[tuple[int, int], float] = {}
+        for s_od in range(num_od_nodes):
+            r_s = to_router(s_od)
+            for d_od in range(num_od_nodes):
+                r_d = to_router(d_od)
+                if r_s == r_d:
+                    continue
+                val = float(tm_2d[s_od, d_od])
+                if val <= 0.0:
+                    continue
+                npath = sp_nodes.get((r_s, r_d), [])
+                for hop in range(len(npath) - 1):
+                    edge = (npath[hop], npath[hop + 1])
+                    loads[edge] = loads.get(edge, 0.0) + val
+        return loads
+
+    capacity_mbps = 100.0
+    target_peak_util = 0.68
+    peak_raw = 0.0
+    for sample_tm in (merged_samples or [merged_last]):
+        d_loads = route_tm(sample_tm)
+        for u, v in spec["links"]:
+            lk_load = max(d_loads.get((u, v), 0.0), d_loads.get((v, u), 0.0))
+            if lk_load > peak_raw:
+                peak_raw = lk_load
+
+    scale = (target_peak_util * capacity_mbps / peak_raw) if peak_raw > EPSILON else 1.0
+    scaled_tm = merged_last * scale
+
+    router_tm = np.zeros((num_routers, num_routers), dtype=np.float64)
+    for s_od in range(num_od_nodes):
+        r_s = to_router(s_od)
+        for d_od in range(num_od_nodes):
+            r_d = to_router(d_od)
+            if r_s != r_d:
+                router_tm[r_s, r_d] += float(scaled_tm[s_od, d_od])
+
+    dir_loads: dict[tuple[int, int], float] = {}
+    dir_flows: dict[tuple[int, int], int] = {}
+    flows_out: list[dict[str, Any]] = []
+
+    for r_s in range(num_routers):
+        for r_d in range(num_routers):
+            if r_s == r_d:
+                continue
+            demand = float(router_tm[r_s, r_d])
+            npath = sp_nodes.get((r_s, r_d), [])
+            if not npath:
+                continue
+            if demand > 0.01:
+                for hop in range(len(npath) - 1):
+                    edge = (npath[hop], npath[hop + 1])
+                    dir_loads[edge] = dir_loads.get(edge, 0.0) + demand
+                    dir_flows[edge] = dir_flows.get(edge, 0) + 1
+            flows_out.append(
+                {
+                    "src_host": f"h{r_s}",
+                    "dst_host": f"h{r_d}",
+                    "demand_mbps": round(demand, 4),
+                    "hop_count": max(len(npath) - 1, 1),
+                    "router_path": "->".join(f"r{n}" for n in npath),
+                    "nodes": npath,
+                    "is_managed": False,
+                    "status": "ospf_baseline",
+                }
+            )
+
+    links_out: list[dict[str, Any]] = []
+    max_util = 0.0
+    for u, v in spec["links"]:
+        load = max(dir_loads.get((u, v), 0.0), dir_loads.get((v, u), 0.0))
+        util, delay_ms, loss = _compute_qos(load, capacity_mbps)
+        max_util = max(max_util, util)
+        links_out.append(
+            {
+                "time": "dataset-baseline",
+                "link_id": f"r{u}-r{v}",
+                "u": u,
+                "v": v,
+                "src_host": f"h{u}",
+                "dst_host": f"h{v}",
+                "load_mbps": round(load, 4),
+                "capacity_mbps": capacity_mbps,
+                "U_utilization": round(util, 6),
+                "B_available_mbps": round(max(capacity_mbps - load, 0.0), 4),
+                "D_delay_ms": round(delay_ms, 4),
+                "L_packet_loss": round(loss, 6),
+                "active_rl_flows": dir_flows.get((u, v), 0) + dir_flows.get((v, u), 0),
+            }
+        )
+
+    flows_out.sort(key=lambda item: -item["demand_mbps"])
+    baseline_routing = {
+        "available": True,
+        "timestamp": "dataset-baseline",
+        "ospf_mlu": round(max_util, 4),
+        "rl_mlu": None,
+        "mlu_delta_pct": None,
+        "rerouted_count": 0,
+        "total_routes": len(flows_out),
+        "flows": flows_out[:240],
+    }
+
+    _BASELINE_CACHE[topo_l] = (links_out, baseline_routing)
+    return links_out, baseline_routing
+
+
 def _detect_active_topology(live_state: dict[str, Any]) -> str:
     state_topo = str(live_state.get("topology", "")).lower()
     if state_topo in SUPPORTED_TOPOLOGIES:
         return state_topo
 
-    best_topo = "abilene"
+    best_topo = ""
     best_mtime = -1.0
     for topo in SUPPORTED_TOPOLOGIES:
         candidates = [
@@ -260,7 +488,32 @@ def _detect_active_topology(live_state: dict[str, Any]) -> str:
                 if mt > best_mtime:
                     best_mtime = mt
                     best_topo = topo
-    return best_topo
+
+    if best_topo:
+        return best_topo
+
+    # If results/ is empty (e.g. fresh Azure VM), inspect Ryu network_stats.csv switch count
+    for stats_candidate in (
+        PROJECT_ROOT / "Controller" / "network_stats.csv",
+        PROJECT_ROOT / "topology" / "network_stats.csv",
+    ):
+        if stats_candidate.exists() and stats_candidate.stat().st_size > 0:
+            try:
+                _, lines = _read_tail_lines(stats_candidate, max_bytes=65_536)
+                max_dpid = 0
+                for row in csv.reader(lines):
+                    if len(row) >= 4 and row[1].strip() == "port":
+                        max_dpid = max(max_dpid, _safe_int(row[2], 0))
+                if max_dpid > 14:
+                    return "geant"
+                if max_dpid > 11:
+                    return "nsfnet"
+                if max_dpid >= 1:
+                    return "abilene"
+            except OSError:
+                pass
+
+    return "abilene"
 
 
 def _parse_sdn_telemetry(spec: dict[str, Any]) -> dict[str, Any]:
@@ -452,7 +705,9 @@ def _read_applied_rl_links(topo: str, spec: dict[str, Any]) -> tuple[float, list
 
 
 def _read_fl_predicted_links(topo: str, spec: dict[str, Any]) -> tuple[float, list[dict[str, Any]], str]:
-    path = PROJECT_ROOT / "results" / "predictions" / topo.upper() / "predicted_link_metrics.csv"
+    pred_root = PROJECT_ROOT / "results" / "predictions"
+    topo_pred_dir = _resolve_case_insensitive_dir(pred_root, topo)
+    path = (topo_pred_dir / "predicted_link_metrics.csv") if topo_pred_dir else (pred_root / topo.upper() / "predicted_link_metrics.csv")
     if not path.exists() or path.stat().st_size == 0:
         return 0.0, [], ""
 
@@ -666,8 +921,12 @@ def _read_routing_decisions(topo: str, max_rows: int = 240) -> dict[str, Any]:
 
 
 def _read_fl_evaluation_summary(topo: str) -> dict[str, Any] | None:
-    eval_path = PROJECT_ROOT / "results" / f"fl_evaluation_{topo}.csv"
-    if not eval_path.exists() or eval_path.stat().st_size == 0:
+    candidates = [
+        PROJECT_ROOT / "results" / f"fl_prediction_metrics_{topo.lower()}.csv",
+        PROJECT_ROOT / "results" / f"fl_evaluation_{topo.lower()}.csv",
+    ]
+    eval_path = next((p for p in candidates if p.exists() and p.stat().st_size > 0), None)
+    if eval_path is None:
         return None
     try:
         rmses, maes, r2s = [], [], []
@@ -700,6 +959,7 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
     sdn_info = _parse_sdn_telemetry(spec)
     rl_mtime, rl_links = _read_applied_rl_links(topo, spec)
     fl_mtime, fl_links, fl_pred_time = _read_fl_predicted_links(topo, spec)
+    baseline_links, baseline_routing = _build_dataset_baseline(topo, spec)
 
     available_sources = []
     if fl_links:
@@ -708,6 +968,8 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
         available_sources.append("rl")
     if sdn_info["has_port_links"]:
         available_sources.append("sdn")
+    if baseline_links:
+        available_sources.append("baseline")
 
     active_source = "idle"
     active_links: list[dict[str, Any]] = []
@@ -721,8 +983,11 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
     elif requested_source == "fl" and fl_links:
         active_source = "fl_predicted"
         active_links = fl_links
+    elif requested_source == "baseline" and baseline_links:
+        active_source = "dataset_baseline"
+        active_links = baseline_links
     else:
-        # Auto mode: Live SDN > newest between RL Applied and FL Predicted > Recorded SDN > Baseline Idle
+        # Auto mode: Live SDN > newest between RL Applied and FL Predicted > Dataset Baseline > Recorded SDN > Idle
         if sdn_info["is_live"] and sdn_info["has_port_links"]:
             active_source = "sdn_live"
             active_links = sdn_info["links"]
@@ -732,6 +997,9 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
         elif fl_links:
             active_source = "fl_predicted"
             active_links = fl_links
+        elif baseline_links:
+            active_source = "dataset_baseline"
+            active_links = baseline_links
         elif sdn_info["has_port_links"]:
             active_source = "sdn_recorded"
             active_links = sdn_info["links"]
@@ -769,6 +1037,8 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
     rl_topo_state = rl_all.get(topo, {})
     rl_history = _read_rl_training_history(topo)
     routing_summary = _read_routing_decisions(topo)
+    if not routing_summary["available"] and baseline_routing["available"]:
+        routing_summary = baseline_routing
     fl_eval = _read_fl_evaluation_summary(topo)
 
     stage = str(live_state.get("stage", "IDLE"))
@@ -782,6 +1052,7 @@ def build_dashboard_payload(requested_topology: str = "auto", requested_source: 
 
     return {
         "server_time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "server_host": _SERVER_HOST_LABEL,
         "topology": topo,
         "requested_topology": requested_topology,
         "supported_topologies": list(SUPPORTED_TOPOLOGIES),

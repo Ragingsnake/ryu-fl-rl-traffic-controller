@@ -423,6 +423,7 @@
       <div>
         <h1>SDN + Federated Learning + RL Realtime Network Monitor</h1>
         <div class="sub">
+          Máy chủ: <strong id="serverHostLabel" style="color:#fbbf24">-</strong> &bull;
           <span id="serverClock">Đang kết nối...</span> &bull;
           Topology: <strong id="activeTopoLabel" style="color:var(--cyan)">-</strong> &bull;
           Nguồn dữ liệu: <strong id="activeSourceLabel" style="color:#34d399">-</strong>
@@ -444,6 +445,7 @@
         <label for="sourceSelect">Nguồn Link:</label>
         <select id="sourceSelect">
           <option value="auto">Auto (Realtime)</option>
+          <option value="baseline">Dataset Baseline (OSPF)</option>
           <option value="fl">FL Dự đoán (Predicted)</option>
           <option value="rl">RL Đã áp dụng (Applied)</option>
           <option value="sdn">Ryu SDN Telemetry</option>
@@ -671,6 +673,7 @@
         sdn_recorded: 'Ryu SDN Telemetry (Log)',
         rl_applied: 'RL Applied Topology',
         fl_predicted: 'FL Predicted Link State',
+        dataset_baseline: 'Dataset Baseline (OSPF)',
         topology_idle: 'Khởi tạo Topology (100 Mbps)'
       };
 
@@ -771,6 +774,7 @@
       }
 
       function updateDashboard(data) {
+        document.getElementById('serverHostLabel').textContent = data.server_host || 'local';
         document.getElementById('serverClock').textContent = `Cập nhật: ${data.server_time}`;
         document.getElementById('activeTopoLabel').textContent = (data.topology || '-').toUpperCase();
         document.getElementById('activeSourceLabel').textContent = SOURCE_LABELS[data.active_source] || data.active_source;
@@ -843,6 +847,9 @@
           const deltaTxt = rt.mlu_delta_pct != null ? ` (${rt.mlu_delta_pct >= 0 ? '-' : '+'}${Math.abs(rt.mlu_delta_pct).toFixed(1)}% MLU)` : '';
           document.getElementById('kpiRlSub').textContent =
             `OSPF ${(rt.ospf_mlu * 100).toFixed(1)}% -> RL ${(rt.rl_mlu * 100).toFixed(1)}%${deltaTxt}`;
+        } else if (rt.available && rt.ospf_mlu != null) {
+          document.getElementById('kpiRlMain').textContent = `OSPF ${(rt.ospf_mlu * 100).toFixed(1)}%`;
+          document.getElementById('kpiRlSub').textContent = `${rt.total_routes} luồng baseline (chờ RL tối ưu)`;
         } else {
           document.getElementById('kpiRlMain').textContent = 'Chưa có route';
           document.getElementById('kpiRlSub').textContent = 'Chờ RL PPO xuất định tuyến';
@@ -1126,8 +1133,9 @@
         let maxY = Math.max(...allVals);
         if (Math.abs(maxY - minY) < 1e-6) { maxY += 0.01; minY = Math.max(0, minY - 0.01); }
 
-        const maxRound = Math.max((data.fl.live.total_rounds || 1), hist[hist.length - 1].round, 2);
-        const xOf = r => pad.l + ((r - 1) / Math.max(maxRound - 1, 1)) * pw;
+        const minRound = Math.min(0, hist[0].round);
+        const maxRound = Math.max((data.fl.live.total_rounds || 1), hist[hist.length - 1].round, 1);
+        const xOf = r => pad.l + ((r - minRound) / Math.max(maxRound - minRound, 1)) * pw;
         const yOf = v => pad.t + ph - ((v - minY) / (maxY - minY)) * ph;
 
         // Grid lines
@@ -1185,7 +1193,7 @@
         // X labels & Legend
         ctx.fillStyle = '#94a3b8';
         ctx.textAlign = 'left';
-        ctx.fillText('R1', pad.l, h - 7);
+        ctx.fillText(`R${minRound}`, pad.l, h - 7);
         ctx.textAlign = 'right';
         ctx.fillText(`R${maxRound}`, w - pad.r, h - 7);
 

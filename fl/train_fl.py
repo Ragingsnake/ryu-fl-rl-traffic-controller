@@ -22,7 +22,7 @@ import torch
 from fl.client import TrafficClient, load_data
 from fl.model import create_model
 from fl.server import build_strategy
-from dashboard.state_writer import ensure_dashboard_running, record_fl_round
+from dashboard.state_writer import ensure_dashboard_running, record_fl_round, update_pipeline_status
 
 
 def main():
@@ -311,6 +311,23 @@ def run_local_fl(
 
         print(f"Client {client_id} initialized successfully.")
 
+    # Evaluate Round 0 baseline loss immediately so Dashboard displays an initial point right away
+    init_losses = []
+    for client in clients:
+        c_loss, _, _ = client.evaluate(global_params, {})
+        init_losses.append(c_loss)
+    init_avg_loss = float(np.mean(init_losses))
+    record_fl_round(
+        topology=dataset_name.lower(),
+        strategy=strategy_type,
+        current_round=0,
+        total_rounds=rounds,
+        mean_val_loss=init_avg_loss,
+        client_losses=init_losses,
+        message=f"[{dataset_name}] Round 0/{rounds} (Khởi tạo) | Initial Val Loss: {init_avg_loss:.6f}",
+        reset_history=True,
+    )
+
     # Federated training
     for r in range(1, rounds + 1):
 
@@ -318,7 +335,15 @@ def run_local_fl(
         total_samples = 0
 
         # Local training
-        for client in clients:
+        for c_idx, client in enumerate(clients, start=1):
+            update_pipeline_status(
+                stage="FL_TRAINING",
+                topology=dataset_name.lower(),
+                message=(
+                    f"[{dataset_name}] FL Round {r}/{rounds} ({strategy_type.upper()}): "
+                    f"Client {c_idx}/{num_clients} đang train local..."
+                ),
+            )
 
             weights, num_samples, _ = client.fit(
                 global_params,
